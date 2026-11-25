@@ -3,6 +3,103 @@
 Things that broke or surprised us, what we did, and what they teach. Each
 one is a ready-made interview story. Newest first.
 
+## 2026-11-24 — A bigger rerank pile (top 100) and more parallelism didn't help
+
+Same pipeline (small rewriter, F, no company filter), 51 dev questions.
+
+| Pile to reranker | How | Recall@5 | @20 | @50 | @100 | Rerank wall time (median) |
+|---|---|---|---|---|---|---|
+| Top 50 | 1 call | 92% | 98% | 98% | – | ~2 s |
+| Top 100 | 2 × 50 in parallel (asyncio) | 92% | 98% | 98% | 98% | 3.3 s (slowest 11 s) |
+
+- Doubling the pile rescued nothing: the one page missing from the top 50 is
+  also missing from the top 100. That miss has to be fixed at search time
+  (or by the agent's retry loop), not by a bigger pile.
+- It doubled reranker tokens (~87K per question vs ~40K) and added about
+  1.3 s.
+- Parallel calls really do overlap (traced: all start within 0.02 s). But
+  wall time is set by the slowest call, and NIM's free tier varies from 0.8 s
+  to 4.6 s per call regardless of size. In a timing test, 4 × 25 (2.9–4.6 s)
+  was no faster than 2 × 50 (2.7–3.3 s). **Tail latency** dominates fan-out.
+- Decision: keep **top 50, one reranker call**.
+
+## 2026-11-24 — A 4x bigger rewriter didn't help; it was just slower
+
+Same pipeline (F: v2 prompt + structured + year guard + rewritten and raw
+question merged, then nemotron-3.5-rerank-8b), 51 dev questions. Only the
+rewriter model changed.
+
+| Rewriter | Company filter | Recall@5 | @20 | @50 | Rewrite time (median / slowest) |
+|---|---|---|---|---|---|
+| Nemotron 3.5 Lightning (30B, 3B active) | on | 86% | 96% | 98% | under 1 s |
+| Nemotron 3.5 Lightning | **off** | **92%** | **98%** | 98% | under 1 s |
+| Nemotron 3.5 Super VL (120B, 12B active) | on | 90% | 98% | 100% | 11.5 s / 32.4 s |
+| Nemotron 3.5 Super VL | off | 92% | 96% | 96% | 11.5 s / 32.4 s |
+
+- With the company filter off, the two models tie (92% top-5). Every gap
+  here is 1–2 questions out of 51, which is noise.
+- Super picks the company slightly better, so the filter hurts it less. But
+  it gave two different rewrites of the same question at temperature 0 in a
+  spot check, and it is ~15x slower on every question.
+- **Conclusion:** the rewriter's slips are mostly the normal losses of
+  rewriting, not a weak-model problem. Keep the small model, and keep the
+  raw-question merge as the safety net.
+
+## 2026-11-24 — A reranker lifts top-5 from ~65% to 86%
+
+Pipeline: rewrite → hybrid search (top 50) → `nvidia/nemotron-3.5-rerank-8b`
+re-sorts the 50 using the original question → check. Same 51 dev questions,
+free on NIM. No Decisions API involved.
+
+| Normal mode | Recall@5 | @20 | @50 |
+|---|---|---|---|
+| E, search only | 69% | 92% | 96% |
+| **E + rerank** | **86%** | 94% | 94% |
+| F, search only | 61% | 88% | 98% |
+| **F + rerank** | **86%** | **96%** | **98%** |
+
+- Without the company filter, rerank does even better at the top: 90% (E)
+  and 92% (F) top-5. Once a strong reranker sorts the list, a wrong company
+  guess costs more than the filter helps.
+- Cost and speed: about 40K tokens per call (50 chunks). Median 2.1 s,
+  slowest 14.7 s. NIM safety filter: 1 passage refused per run, handled by
+  splitting the batch.
+- Endpoint: `ai.api.nvidia.com/v1/retrieval/nvidia/nemotron-3.5-rerank-8b/reranking`
+  (dots, not underscores). The older NIM rerankers were retired on 2026-08-25.
+- **What this means for the experiment:** this is D1, the classic reranker
+  baseline, and it sets a high bar. The Decisions API (D3) now has to beat
+  86% top-5, or match it more cheaply or faster, to be the headline.
+
+## 2026-11-24 — Rewriter experiments: finance-aware prompt lifts top-5 from 55% to 69%
+
+All on the 51 dev questions, normal mode, NVIDIA embeddings, free.
+
+| Run | Change | Recall@5 | @20 | @50 |
+|---|---|---|---|---|
+| Baseline | v1 prompt, JSON parsed from text | 55% | 86% | **100%** |
+| A | v1 + structured output (schema; company is an enum of the 32 names) | 53% | 86% | **100%** |
+| B | v2 finance prompt + structured | 57% | 86% | 94% |
+| C | B + year boost 0.005 | 55% | 92% | 94% |
+| D | B + year boost 0.01 | 61% | 90% | 96% |
+| E | D with v2 fixed (no invented years or doc types) | **69%** | **92%** | 96% |
+| F | E + strip invented years + also search the raw question (RRF fusion) | 61% | 88% | 98% |
+
+- **Structured output** (`response_format` json_schema, strict) works on NIM.
+  It doesn't change recall, but it makes invented companies and broken JSON
+  impossible: 0 unparseable rewrites in every run.
+- **Finance prompt v2** (translate shorthand into filing line items, name the
+  ratio's components, drop "round to 2 decimals") helps find the right page,
+  mostly inside the right filing: oracle @20 went from 92% to 98%.
+- **v2 overreached at first.** It added "proxy statement 2023" to a question
+  with no year, and the gold filing is from 2022. The example "proxy vote
+  results" in the prompt primed it. Even after the fix, the small model still
+  adds the year sometimes. Prompts are requests, not guarantees.
+- **Multi-query fusion** (rewrite + raw question) recovers recall@50 (98%)
+  but dilutes the top 5 (69% to 61%).
+- **Caution:** ±2 points is 1 question out of 51. Seven runs on the same dev
+  set start to overfit it, so tuning stops here and the final call is
+  checked on the test set in Step 7.
+
 ## 2026-11-24 — The rewriter guessed a company and silently broke search
 
 - **What happened:** dev question *"Were there any board member nominees

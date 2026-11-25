@@ -59,6 +59,29 @@ credits and emails alerts at 50%, at 80%, and when the forecast passes 100%.
   half the time in the top 5. That gap is what the Decision Gate (Step 4)
   has to close.
 
+### Locked retrieval pipeline (2026-11-24)
+
+`secrag.retrieve.run_retrieval()` with `PIPELINE`:
+1. Nemotron 3.5 Lightning rewrites the question: v2 finance prompt,
+   structured output (company is an enum), year guard.
+2. Hybrid search on the rewritten query **and** the original question,
+   merged with RRF, top 50, plus a small boost for the question's year.
+3. **No company filter.**
+4. `nvidia/nemotron-3.5-rerank-8b` reranks the 50 in one call.
+
+Dev (51 questions): **Recall@5 92%, @20 98%, @50 98%**, ~3–4.5 s per
+question, $0 (NIM free tier).
+
+Alternatives tested and rejected (details in `docs/findings-log.md`):
+- Super VL as the rewriter: tied, ~15x slower.
+- Top-100 pile with 2 × 50 parallel calls: same scores, 2x the tokens.
+- 4 × 25 parallel: no faster (tail latency).
+- Company filter on: 86% vs 92% top-5 after reranking.
+
+What this means for the experiment: a free classic reranker already gets
+92% top-5, so this is the bar the Decisions API (D3) must beat or match
+more cheaply. It becomes the **D1** config.
+
 ### Step 1: Get the test data
 - **What:** download the FinanceBench open sample (150 questions and their
   PDFs). Split it with a fixed seed into 50 **dev** questions for tuning and

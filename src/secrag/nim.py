@@ -18,17 +18,23 @@ BASE = "https://integrate.api.nvidia.com/v1"
 
 
 class RateLimiter:
-    """At most `per_minute` calls, spread evenly. Thread-safe."""
+    """At most `per_minute` calls on average, thread-safe. `burst` calls may go
+    out at once (so parallel shards really run together); the average rate
+    still holds because each call pushes the schedule forward by one gap."""
 
-    def __init__(self, per_minute: int):
+    def __init__(self, per_minute: int, burst: int = 1):
         self.gap = 60.0 / per_minute
+        self.burst = burst
         self.next_ok = 0.0
         self.lock = threading.Lock()
 
     def wait(self) -> None:
         with self.lock:
-            start = max(time.monotonic(), self.next_ok)
-            self.next_ok = start + self.gap
+            now = time.monotonic()
+            # credit at most `burst` unused slots, never more
+            self.next_ok = max(self.next_ok, now - (self.burst - 1) * self.gap)
+            start = max(now, self.next_ok)
+            self.next_ok += self.gap
         time.sleep(max(0.0, start - time.monotonic()))
 
 
@@ -37,7 +43,7 @@ class _KeyPool:
         keys = [os.environ[k] for k in ("NVIDIA_API_KEY_1", "NVIDIA_API_KEY_2") if os.environ.get(k)]
         if not keys:
             raise RuntimeError("no NVIDIA_API_KEY_* in .env")
-        self.slots = [(k, RateLimiter(per_minute_per_key)) for k in keys]
+        self.slots = [(k, RateLimiter(per_minute_per_key, burst=3)) for k in keys]
         self.turn = 0
         self.lock = threading.Lock()
 
@@ -67,11 +73,12 @@ class ContentRejected(RuntimeError):
 def post(path: str, payload: dict, timeout: int = 180, retries: int = 6) -> dict:
     """POST to NIM with key rotation, rate limiting and backoff on 429/5xx."""
     body = json.dumps(payload).encode()
+    url = path if path.startswith("https://") else f"{BASE}{path}"
     last = None
     for attempt in range(retries):
         key, limiter = pool().next()
         limiter.wait()
-        req = urllib.request.Request(f"{BASE}{path}", data=body, headers={
+        req = urllib.request.Request(url, data=body, headers={
             "Authorization": f"Bearer {key}", "Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
