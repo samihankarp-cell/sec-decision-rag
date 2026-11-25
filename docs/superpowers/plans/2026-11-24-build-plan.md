@@ -82,6 +82,21 @@ What this means for the experiment: a free classic reranker already gets
 92% top-5, so this is the bar the Decisions API (D3) must beat or match
 more cheaply. It becomes the **D1** config.
 
+### Ranking vs gating decisions (2026-11-24)
+
+- **Ranking showdown** (same frozen 50 pages): Decisions top-1 69% vs
+  reranker 59%, top-5 92% each, head-to-head 12–7 (p = 0.36, not
+  conclusive). Decisions cost $0.0046 per question billed.
+  **Decision (user): keep the Nemotron reranker for ordering. Don't use
+  Decisions as the ranker in the main pipeline.** The showdown numbers stay
+  as the D3-ranking result.
+- **Sufficiency gate:** one Decisions `noul` call on the reranked top 5,
+  "taken together, enough to answer?" AUROC 0.94 on dev.
+  **Cut-off 0.7 (user's choice):** 2/51 wrong "enough", 14/51 unneeded
+  retries. Cost ~$0.0004 per question, ~0.3 s.
+  Code: `secrag.decisions.check_sufficiency()`, `SUFFICIENCY_THRESHOLD = 0.7`.
+- The pipeline taking shape is **D4**: reranker orders, Decisions gates.
+
 ### Step 1: Get the test data
 - **What:** download the FinanceBench open sample (150 questions and their
   PDFs). Split it with a fixed seed into 50 **dev** questions for tuning and

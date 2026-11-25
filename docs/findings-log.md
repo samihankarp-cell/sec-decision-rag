@@ -3,6 +3,77 @@
 Things that broke or surprised us, what we did, and what they teach. Each
 one is a ready-made interview story. Newest first.
 
+## 2026-11-24 — Sufficiency gate: Decisions can tell "enough" from "not enough" (AUROC 0.94)
+
+`scripts/test_sufficiency.py`. Per dev question, the reranker orders the
+frozen 50 pages. Decisions answers one `noul` question about a whole set of
+5 passages ("Do these passages, taken together, contain the information
+needed to answer the question? Answer yes only if the question could be fully
+answered from them alone."), asked of two sets: the reranker's top 5 (gold
+present 47/51) and ranks 11–15 (gold present 4/51, a deliberate weak set
+that supplies negatives). Label = a gold page is in the set. Wording fixed
+before results; one run.
+
+- **AUROC 0.94** over 102 sets: the probability separates good sets from
+  bad ones very well.
+- Median probability: top-5 with gold **0.92**; ranks 11–15 without gold
+  **0.11**. Top-5 *without* gold (n=4) is 0.64, so it is unsure exactly
+  where it should be.
+
+| Threshold | Says "enough", right page there (of 51) | Says "enough", page missing (of 51) |
+|---|---|---|
+| 0.3 | 46 | 9 |
+| 0.5 | 42 | 8 |
+| **0.7** | **37** | **2** |
+| 0.9 | 30 | 1 |
+
+- Trade-off: a wrong "enough" lets the agent answer from the wrong pages
+  (dangerous). A wrong "not enough" only triggers a re-search or abstain
+  (costs time). At 0.7: 2/51 dangerous, 14/51 unnecessary retries.
+- Cost $0.043 for 102 calls (5 passages each, ~4.2K tokens); speed median
+  **0.3 s**, slowest 4.6 s.
+- Caveat: "gold page present" is a proxy. A set can answer from a repeated
+  number on another page, and multi-page questions may need more than one
+  page, so some "errors" may not be real.
+- This is the job the reranker can't do: its logits have no meaningful
+  cut-off.
+
+## 2026-11-24 — Ranking showdown: Decisions API vs Nemotron reranker (tie at top-5, Decisions better at #1)
+
+Both rankers re-sorted the **same frozen 50 pages** per dev question
+(`scripts/freeze_candidates.py`, `scripts/compare_rankers.py`). Decisions
+used one call per question: question + 50 labelled passages, one `noul`
+question per passage ("Does passage [Pn] contain information needed to
+answer the question?"), sorted by probability. Text only for both. One run,
+wording fixed before results. The gold page was in the pile for 49/51.
+
+| Ranker | Top1 | Top3 | Top5 | Top10 | Top20 |
+|---|---|---|---|---|---|
+| Search order (no rerank) | 22% | 51% | 67% | 84% | 96% |
+| Nemotron rerank-8b | 59% | **88%** | **92%** | 94% | 96% |
+| Decisions API | **69%** | 86% | **92%** | **96%** | 96% |
+
+- **Head to head:** Decisions ranked the gold page higher on 12 questions,
+  the reranker on 7, with 32 ties. Sign test p = 0.36, so this is **not a
+  clear win** on 51 questions.
+- **Speed:** Decisions median **0.7 s** (slowest 16 s) vs reranker median
+  2.0 s (slowest 6.7 s). A one-off smoke call took 6.1 s.
+- **Cost:** Decisions **$0.235 actually billed** for 51 questions (~$0.0046
+  per question, 2.35M tokens). The reranker would be $0.113 at its list
+  price; we paid $0 on the NIM free tier.
+- **Calibration (Decisions only; the reranker gives uncalibrated logits):**
+  ECE 0.163. Pages it rated 0.9+ were the marked gold page 68% of the time;
+  0.7–0.9 → 19%; 0.5–0.7 → 8%; below 0.3 → ~0%. So it's **overconfident in
+  the middle range**, but low scores are very reliable "not relevant"
+  signals. Caveat: FinanceBench marks one or two gold pages, while filings
+  often repeat a number elsewhere, so some "wrong" high-probability pages may
+  really contain the answer. This ECE is a pessimistic estimate.
+- **Takeaway:** as a pure ranker, Decisions ties a dedicated reranker at
+  top-5 and leads at #1, is faster at the median, and costs about 2x the
+  reranker's list price. Its real edge has to come from the
+  probability-driven jobs (enough-evidence, abstain), which the next tests
+  measure.
+
 ## 2026-11-24 — A bigger rerank pile (top 100) and more parallelism didn't help
 
 Same pipeline (small rewriter, F, no company filter), 51 dev questions.
