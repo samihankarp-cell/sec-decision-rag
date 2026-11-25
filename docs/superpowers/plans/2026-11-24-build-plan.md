@@ -97,6 +97,93 @@ more cheaply. It becomes the **D1** config.
   Code: `secrag.decisions.check_sufficiency()`, `SUFFICIENCY_THRESHOLD = 0.7`.
 - The pipeline taking shape is **D4**: reranker orders, Decisions gates.
 
+### Gate design: widening rounds (user's idea, 2026-11-24)
+
+When the gate says "not enough", the agent first reads further down the
+reranked list it already has. Rewriting the query comes only after that.
+- **Why:** the gold page is in the top 5 for 92% of dev questions and in
+  the top 20 for 98%. So a "not enough" usually means the page is at
+  ranks 6–20. A new query only helps the last 2%, which weren't even in
+  the top 100. A round costs ~0.3 s and ~$0.0004. A rewrite + search +
+  rerank costs 3–4 s.
+- **One round = one Decisions call.** Input: the carried pages plus the
+  next 5 from the reranked list. Questions: one yes/no per new page ("is
+  this page useful?") and one for the whole set ("is this enough?"). The
+  shared pages are billed once.
+- **Carry rule:** drop a page only if it scores under the drop cut-off.
+  Keep everything else. A low score is a trustworthy "no", while a high
+  score is a generous "yes", so the rule only throws out pages it's sure
+  about.
+- **Stop:** "enough" at 0.7 or above goes to the writer. After 4 rounds
+  (ranks 1–20) the agent does one query retry, then the page-image
+  fallback, then abstains. Ranks past 20 add nothing (top 20 = top 50 =
+  98%).
+- **Drop cut-off, counted on the saved ranking-showdown scores** (75 gold
+  pages across 49 dev questions, 2,475 other pages):
+
+  | Drop pages under | Gold pages thrown out | Questions that lose every gold page | Other pages carried (per 50) |
+  |---|---|---|---|
+  | 0.1 | 0 | 0 | 22.7 |
+  | **0.2** | **0** | **0** | **12.9** |
+  | 0.3 | 3 | 0 | 8.5 |
+  | 0.5 | 8 | 1 | 3.9 |
+  | 0.7 | 17 | 7 | 1.8 |
+
+  **Locked: 0.2** (user's OK, 2026-11-24). It is the highest cut-off that
+  loses no gold page; the lowest gold score was 0.21. At 0.3, 3 gold pages
+  go, which hurts questions that need two pages. A "pass at 0.7" rule
+  would strand 7 of 49 questions.
+- Caveats: these scores came from one call judging 50 pages at once, and
+  rounds judge 5 at a time, so scores may shift. The 0.7 "enough" cut-off
+  was set on plain 5-page sets. Both get checked in the Step 4 dev traces.
+  Every extra round is another chance at a wrong "enough", so we count
+  those too.
+- **Kept pages are not re-scored** in later rounds, so a needed page can't
+  be dropped just because a better one shows up.
+- **What the writer reads (locked 2026-11-24):** the kept pages, sorted by
+  their Decisions page score with the best first, capped at the top 10.
+  A plain Python function does the sorting and the cap, not a model.
+  - **Why:** models pay most attention to the start of their input (term:
+    "lost in the middle"), and loosely related pages can pull the writer
+    toward the wrong number. The fact check still checks every claim.
+  - Writer time is measured in the Step 4 traces. If it's too slow for a
+    live demo, the cap gets tightened.
+- **Term:** adaptive retrieval, progressive context expansion.
+
+### Calculator tool (user's yes, 2026-11-24)
+
+The writer never does arithmetic itself.
+1. It pulls out each number it needs, tagged with its page, e.g.
+   `revenue = 34229 (P6)`, `capex = 1749 (P6)`.
+2. It names the formula using those names, e.g. `capex / revenue * 100`.
+3. A plain Python function computes the result. It parses the formula with
+   `ast` and allows only numbers, the named inputs, `+ - * /`, brackets and
+   `round`. It never uses `eval()`, so a model can't run code through it.
+   An unknown name or a divide by zero returns an error, and the writer gets
+   one retry.
+4. The writer puts the result in the answer. The trace logs the inputs, the
+   formula and the result.
+- The fact check checks each pulled-out number against its cited page, so a
+  wrong input is caught as well as wrong maths.
+- **Why:** many FinanceBench questions are ratios, % changes or sums, and
+  models often get multi-step maths slightly wrong.
+- **Term:** tool use, program-aided reasoning.
+
+**Formula library (user's yes, 2026-11-24).** About 20 named finance tools
+with fixed formulas, such as `gross_margin(revenue, cost_of_goods)`. The
+writer picks a tool and fills in the numbers; it can't change the
+definition.
+- **Source:** a standard finance reference (CFA-curriculum-style
+  definitions), cited in the code. The list is **never** drawn from the
+  FinanceBench questions, so the tools can't quietly fit the benchmark.
+- **Coverage:** margins (gross, operating, net), % change and growth,
+  current and quick ratio, debt to equity, ROA and ROE, inventory /
+  receivables / payables turnover and days, free cash flow, EBITDA, and
+  similar standard ratios.
+- **Who wins:** if the question gives its own definition, or the ratio isn't
+  in the library, the writer uses the general calculator above.
+- Every tool call logs its name, inputs with pages, and result to the trace.
+
 ### Step 1: Get the test data
 - **What:** download the FinanceBench open sample (150 questions and their
   PDFs). Split it with a fixed seed into 50 **dev** questions for tuning and
@@ -128,6 +215,26 @@ more cheaply. It becomes the **D1** config.
   this number.
 
 ### Step 4: The agent graph, with Decisions as the decider (D3)
+> **Updated 2026-11-24:** built in the D4 shape (reranker orders, Decisions
+> gates) with the widening-rounds gate above. The text below is the
+> original D3 plan.
+>
+> **Code written 2026-11-24, offline tests pass (21), not yet run on real
+> questions.** Files: `secrag/agent.py` (LangGraph graph), `gate.py`,
+> `writer.py`, `formulas.py`, `factcheck.py`, `prices.py`;
+> `scripts/run_agent.py` (dev traces); `tests/test_step4_offline.py`.
+> Build notes:
+> - Fact-check cut-off starts at 0.5 (provisional); it is tuned on dev in
+>   Step 6.
+> - The fallback sends whole pages (full page text plus a page image) to the
+>   Decisions gate. The writer reads the whole-page **text** only; Mistral
+>   doesn't get the images.
+> - A query retry runs the gate on fresh pages only (labels P51+); pages
+>   kept in the first pass aren't carried into the retry.
+> - Not yet confirmed: that NIM's Mistral accepts strict `json_schema`
+>   output. If it doesn't, the reply is parsed from text and the Python
+>   checks catch bad shapes.
+
 - **What:** build the LangGraph graph in this order: Query Rewriter → Hybrid
   Retriever → Decision Gate (one Decisions call scores every chunk and asks
   "is this enough?") → Synthesizer (Gemini Flash writes the answer with page
@@ -311,7 +418,7 @@ same cost chart as everything else.
 
 | Job | Model | Type of job |
 |---|---|---|
-| Writing answers (Synthesizer) | NIM `mistralai/mistral-large-4-1t-a52b` | needs reasoning |
+| Writing answers (Synthesizer) | NIM `nvidia/nemotron-3.5-super-vl-120b-a12b`, reasoning off (changed 2026-11-24 by the user; Mistral Large 4 dropped after the dev trial: 2–12 min per answer, unparseable replies, ~15x the list price) | needs reasoning |
 | Rewriting questions, pulling out company and period | NIM `nvidia/nemotron-3.5-lightning-30b-a3b`, reasoning off | short extraction |
 | Grader | NIM Nemotron 3 Ultra or Kimi K3.1 Pro, picked at Step 5 by agreement with hand-checks. Never Mistral, which writes the answers | judging |
 | D2 judge (the "regular LLM" rival) | Gemini Flash | part of the experiment |
@@ -376,3 +483,10 @@ vs. accuracy chart. Those are the project.
   runs on NVIDIA NIM (free, 2 keys × 40 requests/min), so no paid grader.
   The exact NIM model gets confirmed with you at Step 5.
 - **The cut order above.** OK it, or change it.
+- **Cost counting (user's rule, 2026-11-24):** every call is priced at
+  its model's published per-token price, even on the NIM free tier where
+  nothing is charged. So far only Decisions has a price in the code
+  (`secrag/decisions.py`); the price table with a source for every NIM
+  model gets built before Step 4.
+- ~~Calculator tool~~ Decided 2026-11-24: **added to Step 4** (see the
+  calculator section under the gate design).

@@ -79,6 +79,39 @@ def rank_with_decisions(question: str, passages: list[str], retries: int = 6) ->
     raise AssertionError("unreachable")
 
 
+@dataclass
+class Asked:
+    probs: dict[str, float]  # question key -> probability of "yes"
+    input_tokens: int = 0
+    ms: float = 0.0
+    errors: list[str] = field(default_factory=list)
+
+    @property
+    def cost(self) -> float:
+        return self.input_tokens * PRICE_PER_M_INPUT / 1e6
+
+
+def ask(payload, questions: dict[str, str], retries: int = 6) -> Asked:
+    """One Decisions call: shared input (text, or a list of text/image blocks)
+    plus several yes/no questions. Returns one probability per question key."""
+    qs = {k: {"type": "noul", "instructions": v} for k, v in questions.items()}
+    errors = []
+    for attempt in range(retries):
+        t = time.perf_counter()
+        try:
+            resp = client().decisions.create(model=MODEL, input=payload, questions=qs)
+            usage = getattr(resp, "usage", None)
+            tokens = int(getattr(usage, "total_input_tokens", 0) or 0) if usage else 0
+            return Asked({k: float(a.noul) for k, a in resp.answers.items()}, tokens,
+                         (time.perf_counter() - t) * 1000, errors)
+        except Exception as e:  # 429 / 5xx: back off
+            errors.append(str(e)[:200])
+            if attempt == retries - 1:
+                raise
+            time.sleep(60 if "429" in str(e) else min(2 ** attempt, 30))
+    raise AssertionError("unreachable")
+
+
 # ---------------------------------------------------------------------------
 # Sufficiency gate (locked 2026-11-24): one yes/no about the whole top-5 set.
 # Dev test: AUROC 0.94; at 0.7 it wrongly said "enough" on 2/51 and asked for

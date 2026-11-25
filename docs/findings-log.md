@@ -3,6 +3,146 @@
 Things that broke or surprised us, what we did, and what they teach. Each
 one is a ready-made interview story. Newest first.
 
+## 2026-11-25 — Second run (8 dev questions): 4 answered, 4 abstained, none from chunking
+
+Super writer, fixed checks. 4 of 8 were answered, and by eye all 4 match the
+gold (not graded yet). Billed $0.0135; at list price the pipeline was about
+$0.005 per question. Each abstain was traced to its cause, and the answer
+pages were all clean single chunks:
+- **Verizon, my check:** "$308 billion" was recorded as 308,000 USD millions
+  and rejected. Fixed: the value check understands thousand / million /
+  billion scales. Then a second strict rule fired: calculation inputs the
+  writer also listed under "facts" had to appear in the answer. Fixed: only
+  true lookups must. A writer replay now passes: "Yes… capex $23,087 million
+  = 16.87% of revenue…".
+- **3M quick ratio, my retry design:** the right page was rank 1 with page
+  score 0.94, but "enough" peaked at 0.69 (cut-off 0.7). The query retry then
+  started with no pages, and the fallback used only the retry's pages, so the
+  best page was lost. Fixed: pages kept in pass 1 are carried into the retry
+  and the fallback.
+- **Ulta acquisitions, retrieval:** the evidence for "none" is a dash on the
+  cash flow statement, which never made the top 50. An absence question;
+  Step 6.
+- **Boeing gross margin, writer judgment:** right page at rank 2, gate 0.72.
+  The parser lost the label on the gross-profit row, and the writer said
+  gross margin isn't reported. Left as is (no tuning to one question).
+- **3M re-run after the carry fix:** the balance sheet (0.94) stayed in every
+  retry round, and "enough" reached 0.72 in retry round 4, so it got to the
+  writer. The writer then listed every input (cash $4,258M, marketable
+  securities $56M, receivables $4,947M, current liabilities $10,936M) but
+  refused: the tool says "short-term investments" and the page says
+  "marketable securities". That's the same over-literal matching as Boeing
+  ("cost of sales" vs "cost of goods sold"). A general fix ("match tool
+  inputs by meaning") is a prompt change, so it waits for the user's OK.
+  Billed $0.008 (8 gate rounds, up to 16 pages each).
+- **Rule added (user's OK, 2026-11-25):** "A tool's inputs may appear in a
+  filing under a different but equivalent name; match them by meaning, not
+  by exact wording." It names no company or question. A new test fails if
+  any FinanceBench company name appears in the prompt or the tool list.
+  Free writer replay:
+  - Boeing: no change; it still says cost of goods sold isn't given.
+  - 3M: now computes the quick ratio from the right four lines, (4,258 + 56
+    + 4,947) / 10,936 = 0.85, using the CFA definition. But it concludes
+    "Yes, reasonably healthy… more than enough to cover current
+    liabilities", which contradicts its own 0.85. A wrong conclusion is
+    worse than an abstain. The replay skips the fact check, so whether
+    Decisions' contradiction check catches it is untested.
+  - **Full re-run of 3M:** the Decisions fact check caught it. The
+    contradiction score was 0.71, and after the rewrite 0.84, so it abstained.
+    The claims and numbers all scored 0.89–0.99; only the conclusion was
+    wrong. Two problems remain:
+    - The feedback ("the passages may contradict the answer") is too vague.
+      The rewrite got worse: "0.85x… exceeds 1.0x".
+    - The abstain message repeats the rejected sentence ("What I found: Yes…
+      exceeds 1.0x"), so a user still reads the wrong claim.
+    **Fixed (user's OK):** the abstain message now lists only figures that
+    passed the Python checks and weren't doubted by the fact check, plus
+    results computed from them. It never repeats the rejected sentence. On
+    the 3M trace: "Checked figures: cash 4,258 USD millions (P1); short term
+    investments 56…; receivables 4,947…; current liabilities 10,936…; quick
+    ratio = 0.85."
+    The gate's "enough" also moved between identical runs (first pass
+    0.56–0.69 before, 0.60–0.65 now). Decisions isn't fully deterministic.
+    Billed $0.0084.
+  - Note: the gold 0.96 is (current assets - inventories) / current
+    liabilities, a common variant. Our library keeps the CFA definition. We
+    don't switch definitions to match the benchmark.
+- **Lesson:** "abstain" bundles very different causes. A trace per node is
+  what turns "4 failures" into 2 code bugs, 1 retrieval gap and 1 model
+  judgment.
+
+## 2026-11-24 — First agent trial: the writer swap, and placeholder bugs
+
+First real run of the Step 4 agent on dev questions (stopped after 5 of 8).
+Two writers saw identical pages (search, gate and fallback cached).
+- **Mistral Large 4 dropped (user's call):** 2–12 minutes per answer on NIM.
+  4 of 4 replies could not be parsed as JSON, so it gave zero usable answers.
+  It was also ~15x Super's list price.
+- **Nemotron Super:** under a minute per answer, ~$0.001–0.003 per answer at
+  list price. But only 1 answer of 5 was really usable, and the main causes
+  were my prompt and code, not the model:
+  - "{result}" was meant for computed values. On plain lookups it wrote
+    `{result}` or `{number_name}` instead of the number.
+  - The fact check passed an answer with an unfilled placeholder.
+  - Only one tool call fits per answer, so "did the margin improve?" (two
+    margins, then compare) doesn't fit.
+  - A formula used `revenue` when the number was named `revenue_2022`.
+  - Answers were too terse ("0.1 percentage points" instead of "Yes, it rose
+    from 20% to 20.1%").
+- **Gate:** an "absence" question ("what acquisitions did Ulta make?",
+  answer: none) never reached "enough". You can't easily prove something
+  isn't there.
+- **Lesson:** run the real thing early. Five questions surfaced more design
+  bugs than 21 offline tests, because the tests checked the code I meant to
+  write, not how a model reads the prompt.
+
+**Fixes (2026-11-25), each with a failing test first:**
+- **Structured tool inputs (user's design):** each tool input now holds the
+  number itself (value, unit, page, quote). There are no names left to
+  mismatch.
+- **Several calculations per answer** (c1, c2, ...), so comparisons fit.
+- **Lookups write the number directly.** Python now fails any `{...}` left in
+  an answer, and any looked-up number missing from the answer.
+- **Yes/no questions must start with Yes or No.** The prompt asks for the
+  conclusion plus the numbers behind it.
+- **Calculator results carry a declared unit** (e.g. "percentage points").
+- **Quote check bug:** parsed pages are Markdown tables (`|`, `**`, `<br>`),
+  and a true quote was rejected. It now ignores the markup and lets a row
+  label sit a few cells before its number.
+- **Both writer tries are saved in the trace**, with the raw reply.
+- **Replay (NIM only, same pages):** the placeholder, quote and terse-answer
+  bugs no longer appear. One question is still answered "metric not useful"
+  when the inputs are on the page; left as is, because nudging the prompt
+  for one question would be tuning to the benchmark.
+- **Mistake caught:** while fixing, I had put dev-question answers into the
+  prompt as examples, and added a synonym because of one question. Both
+  were removed. Prompt examples now use made-up numbers.
+
+## 2026-11-24 — Where the gold pages scored: a "pass at 0.7" rule would strand 7 of 49 questions
+
+Counted offline from `data/results/ranker_showdown_dev.jsonl`. These are the
+Decisions per-page probabilities from the ranking showdown: 75 gold pages
+and 2,475 other pages across 49 dev questions. No new API calls.
+
+| Score | Gold pages | Other pages |
+|---|---|---|
+| 0.9+ | 40 | 19 |
+| 0.7–0.9 | 18 | 75 |
+| 0.5–0.7 | 9 | 103 |
+| 0.3–0.5 | 5 | 239 |
+| 0.1–0.3 | 3 | 724 |
+| under 0.1 | 0 | 1,315 |
+
+- 17 of 75 gold pages (23%) scored under 0.7. If only pages at 0.7+ were
+  kept, 7 of 49 questions would lose every gold page.
+- The lowest gold score was 0.21. Dropping pages under 0.2 loses none and
+  still throws out about 3 in 4 of the other pages.
+- **Lesson:** a probability can be a reliable "no" and an unreliable "yes"
+  at the same time. Use it to throw out pages you're sure about, not to
+  pick winners.
+- Caveat: scored as one call over 50 pages; the widening-rounds gate
+  judges 5 at a time, so it is re-checked in the Step 4 traces.
+
 ## 2026-11-24 — Sufficiency gate: Decisions can tell "enough" from "not enough" (AUROC 0.94)
 
 `scripts/test_sufficiency.py`. Per dev question, the reranker orders the

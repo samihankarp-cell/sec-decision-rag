@@ -5,10 +5,16 @@ description = "Add your description here"
 requires-python = ">=3.12"
 dependencies = [
     "google-genai>=3.2",
+    "langgraph>=1.2.24",
     "numpy>=2.5.5",
     "pgvector>=0.5.1",
     "psycopg[binary]>=3.3.9",
     "pymupdf>=2.1",
     "pymupdf4llm>=2.1",
     "python-dotenv>=1.2.4",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
 ]

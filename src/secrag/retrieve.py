@@ -257,6 +257,7 @@ class Retriever:
         self.companies = [r[0] for r in conn.execute("SELECT DISTINCT company FROM chunks ORDER BY 1")]
         conn.execute("SET hnsw.ef_search = 200")
         self._qcache: dict[str, list[float]] = {}
+        self.embed_tokens = 0  # query-embedding tokens, priced at list price in the trace
 
     def _filters(self, company, doc_name):
         where, args = [], []
@@ -275,7 +276,9 @@ class Retriever:
         preference, not a filter: a FY2023 10-K also reports FY2022 numbers)."""
         flt, fargs = self._filters(company, doc_name)
         if query not in self._qcache:  # the same query is searched in several modes
-            self._qcache[query] = self.embedder.embed([query], input_type="query").vectors[0]
+            res = self.embedder.embed([query], input_type="query")
+            self.embed_tokens += res.tokens
+            self._qcache[query] = res.vectors[0]
         qvec = self._qcache[query]
         cols = "id, doc_name, company, doc_period, page, header, text"
 
