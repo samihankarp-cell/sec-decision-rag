@@ -3,6 +3,16 @@
 Things that broke or surprised us, what we did, and what they teach. Each
 one is a ready-made interview story. Newest first.
 
+## 2026-11-25 — Step 5: D4 dev baseline (43.1% acc, 78.6% selective) and grader picked (Nemotron 3 Ultra, κ = 0.865)
+
+Built the resumable benchmark runner (`scripts/run_benchmark.py`), the LLM-as-judge grader (`src/secrag/grader.py`), and the 30-answer hand-labeling page (`scripts/label_server.py`, `scripts/label_page.html`), with 6 new offline tests (44/44 passing).
+- **D4 over all 51 dev questions:** 28 answered, 23 abstained (45.1% abstain rate); list-price cost \$0.00583/q (\$0.2973 total), **\$0.0979 billed** (Decisions only); latency p50 44.44s, p95 76.58s.
+- **Grader showdown (30 hand-labeled items):**
+  - **Nemotron 3 Ultra (`nvidia/nemotron-3-ultra-550b-a55b`):** **93.3% agreement (28/30), Cohen's κ = 0.865**; dev accuracy **22/51 (43.1%)**, selective accuracy **22/28 (78.6%)**; grader list cost \$0.0092.
+  - **Kimi K3.1 Pro (`moonshotai/kimi-k3.1-pro`):** 86.7% agreement (26/30), Cohen's κ = 0.727; dev accuracy 20/51 (39.2%), selective accuracy 20/28 (71.4%); grader list cost \$0.0708.
+- **Decision:** Nemotron 3 Ultra wins on both human agreement and list price (~7.7x cheaper).
+- **Lesson:** Hand-checking 30 items turned "pick a judge" into a measured decision (κ = 0.865 vs 0.727) and confirmed selective accuracy (78.6% on answered questions) is strong even though a 45.1% abstain rate pulls overall accuracy down to 43.1%.
+
 ## 2026-11-25 — Second run (8 dev questions): 4 answered, 4 abstained, none from chunking
 
 Super writer, fixed checks. 4 of 8 were answered, and by eye all 4 match the
@@ -142,6 +152,34 @@ and 2,475 other pages across 49 dev questions. No new API calls.
   pick winners.
 - Caveat: scored as one call over 50 pages; the widening-rounds gate
   judges 5 at a time, so it is re-checked in the Step 4 traces.
+
+## 2026-11-25 — Five outside rewriter suggestions: none beat the current rewriter
+
+Sandbox on the rewrite step only. Everything else was the locked pipeline
+(search rewrite + original, RRF, no company filter, top 50,
+nemotron-3.5-rerank-8b), 51 dev questions, free. Each variant changed one
+rule of v2 (`src/secrag/rewrite_variants.py`). Scores only; no question
+text was read.
+
+| Variant | Change | Top5 | Top20 | Top50 | Gold lands: 1-5 / 6-20 / missing |
+|---|---|---|---|---|---|
+| **v2 (current, re-run)** | – | **94%** | **98%** | **98%** | 48 / 2 / 1 |
+| s1 | nickname → nickname + full company name | 92% | 96% | 96% | 47 / 2 / 2 |
+| s2 | shorthand + co-occurring anchor terms | 92% | 96% | 96% | 47 / 2 / 2 |
+| s3 | retry-style: name statement/section + synonyms (tested as first pass) | 94% | 96% | 96% | 48 / 1 / 2 |
+| s4 | strip question words / filler | **94%** | **98%** | **98%** | 48 / 2 / 1 |
+| s124 | s1 + s2 + s4 | 92% | 96% | 96% | 47 / 2 / 2 |
+
+- Every gap is 1 question (2 points), which is noise. **Keep v2.**
+- Adding words (s1, s2, s124) slightly diluted search: the classic
+  query-expansion con.
+- s4 ties v2. The current prompt already drops most filler.
+- s3 is still the right shape for a *second* pass (it names sections), but
+  it doesn't help as a first pass.
+- **Where the gap is:** 48/51 gold pages land in the top 5. Only 2 sit at
+  ranks 6–20 (a ranking/gate problem) and 1 is never found (a search
+  problem). There's essentially nothing left for the rewriter to fix; the
+  remaining wins belong to the gate's widening and retry loop.
 
 ## 2026-11-24 — Sufficiency gate: Decisions can tell "enough" from "not enough" (AUROC 0.94)
 

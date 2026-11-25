@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SEC Decision RAG — Grader Check (30 Answers)</title>
+  <style>
+    :root { --bg: #0f172a; --card: #1e293b; --border: #334155; --text: #f1f5f9; --muted: #94a3b8; --ok: #22c55e; --bad: #ef4444; --accent: #38bdf8; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
+    .wrap { max-width: 860px; margin: 32px auto; padding: 0 20px; }
+    header { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 18px; }
+    h1 { font-size: 1.25rem; margin: 0; }
+    .progress { color: var(--muted); font-size: 0.95rem; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 22px; }
+    .meta { display: flex; gap: 10px; align-items: center; margin-bottom: 12px; font-size: 0.85rem; color: var(--muted); }
+    .badge { padding: 2px 8px; border-radius: 999px; font-weight: 600; font-size: 0.78rem; text-transform: uppercase; }
+    .badge.answered { background: #14532d; color: #86efac; }
+    .badge.abstained { background: #78350f; color: #fde68a; }
+    .label { font-size: 0.78rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin-top: 14px; margin-bottom: 4px; }
+    .box { background: #0f172a; border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; white-space: pre-wrap; }
+    .actions { display: flex; gap: 12px; margin-top: 20px; align-items: center; }
+    button { border: 0; border-radius: 8px; padding: 10px 18px; font-size: 0.95rem; font-weight: 600; cursor: pointer; }
+    .btn-ok { background: var(--ok); color: #052e16; }
+    .btn-bad { background: var(--bad); color: #fff; }
+    .btn-nav { background: #334155; color: var(--text); }
+    .btn-nav:disabled { opacity: 0.4; cursor: default; }
+    .spacer { flex: 1; }
+    .saved { font-size: 0.9rem; color: var(--accent); }
+    .done-banner { margin-top: 16px; padding: 14px; border-radius: 8px; background: #14532d; color: #dcfce7; display: none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>Hand-Labeling Check (D4 Dev Answers)</h1>
+      <div class="progress" id="progress">Loading…</div>
+    </header>
+    <div class="card" id="card">
+      <div class="meta">
+        <span id="qid"></span>
+        <span class="badge" id="outcome"></span>
+        <span id="existing"></span>
+      </div>
+      <div class="label">Question</div>
+      <div class="box" id="question"></div>
+      <div class="label">Gold Answer</div>
+      <div class="box" id="gold"></div>
+      <div class="label">Agent Answer</div>
+      <div class="box" id="agent"></div>
+      <div class="actions">
+        <button class="btn-ok" onclick="save('correct')">Correct (1)</button>
+        <button class="btn-bad" onclick="save('incorrect')">Incorrect (2)</button>
+        <span class="saved" id="status"></span>
+        <span class="spacer"></span>
+        <button class="btn-nav" id="prevBtn" onclick="go(-1)">Prev</button>
+        <button class="btn-nav" id="nextBtn" onclick="go(1)">Next</button>
+      </div>
+    </div>
+    <div class="done-banner" id="doneBanner">
+      All 30 items are labeled and saved to <code>data/results/human_labels.jsonl</code>. You can tell the agent you're done!
+    </div>
+  </div>
+  <script>
+    let items = [], labels = {}, idx = 0;
+    async function init() {
+      const r = await fetch('/api/items');
+      const d = await r.json();
+      items = d.items;
+      labels = d.labels || {};
+      const firstUnlabeled = items.findIndex(x => !labels[x.id]);
+      idx = firstUnlabeled >= 0 ? firstUnlabeled : 0;
+      render();
+    }
+    function render() {
+      if (!items.length) return;
+      const it = items[idx];
+      const labeledCount = items.filter(x => labels[x.id]).length;
+      document.getElementById('progress').textContent = `Item ${idx + 1} / ${items.length} (${labeledCount} labeled)`;
+      document.getElementById('qid').textContent = it.id;
+      const badge = document.getElementById('outcome');
+      badge.textContent = it.outcome;
+      badge.className = 'badge ' + (it.outcome === 'answered' ? 'answered' : 'abstained');
+      document.getElementById('existing').textContent = labels[it.id] ? `Your label: ${labels[it.id]}` : '';
+      document.getElementById('question').textContent = it.question;
+      document.getElementById('gold').textContent = it.gold_answer;
+      document.getElementById('agent').textContent = it.answer || '(no answer)';
+      document.getElementById('prevBtn').disabled = idx === 0;
+      document.getElementById('nextBtn').disabled = idx === items.length - 1;
+      document.getElementById('doneBanner').style.display = labeledCount === items.length ? 'block' : 'none';
+    }
+    async function save(verdict) {
+      const it = items[idx];
+      await fetch('/api/label', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({id: it.id, label: verdict})
+      });
+      labels[it.id] = verdict;
+      document.getElementById('status').textContent = `Saved: ${verdict}`;
+      setTimeout(() => { document.getElementById('status').textContent = ''; }, 1200);
+      if (idx < items.length - 1) idx++;
+      render();
+    }
+    function go(delta) {
+      idx = Math.max(0, Math.min(items.length - 1, idx + delta));
+      render();
+    }
+    document.addEventListener('keydown', e => {
+      if (e.key === '1' || e.key === 'c') save('correct');
+      else if (e.key === '2' || e.key === 'i') save('incorrect');
+      else if (e.key === 'ArrowLeft') go(-1);
+      else if (e.key === 'ArrowRight') go(1);
+    });
+    init();
+  </script>
+</body>
+</html>

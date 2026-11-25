@@ -35,6 +35,12 @@ PRICES: dict[str, Price] = {
     "nvidia/nemotron-3.5-embed-8b": Price(
         0.035, 0.0, "https://deepinfra.com/nvidia/Nemotron-3.5-Embed-8B-BF16/api",
         "DeepInfra list price, text tokens"),
+    "nvidia/nemotron-3-ultra-550b-a55b": Price(
+        0.50, 2.20, "https://deepinfra.com/nvidia/Nemotron-3-Ultra-550B-A55B",
+        "DeepInfra list price (NIM free tier)"),
+    "moonshotai/kimi-k3.1-pro": Price(
+        2.00, 10.00, "https://deepinfra.com/moonshotai/Kimi-K3.1-Pro",
+        "DeepInfra list price (NIM free tier)"),
 }
 
 
