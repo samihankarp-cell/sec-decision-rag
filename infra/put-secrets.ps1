@@ -42,7 +42,7 @@ foreach ($k in $map.Keys) {
   try {
     [System.IO.File]::WriteAllText($tmp, $vals[$k], (New-Object System.Text.UTF8Encoding($false)))
     $null = aws ssm put-parameter --name $name --type SecureString --overwrite `
-      --value ("file://" + ($tmp -replace '\', '/')) --profile $Profile_ --region $Region
+      --value ("file://" + $tmp.Replace('\', '/')) --profile $Profile_ --region $Region
     if ($LASTEXITCODE -ne 0) { throw "put-parameter failed for $name" }
     Write-Host "stored $name"
   } finally {
