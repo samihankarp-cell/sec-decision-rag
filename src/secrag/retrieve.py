@@ -123,6 +123,9 @@ def rewrite(question: str, companies: list[str], prompt: str = "v1", structured:
             model: str = REWRITER_MODEL) -> Rewrite:
     if prompt == "v2":
         content = REWRITE_PROMPT_V2.format(companies=", ".join(companies), question=question)
+    elif prompt.startswith("s"):  # sandbox variants (secrag.rewrite_variants)
+        from secrag.rewrite_variants import VARIANTS
+        content = VARIANTS[prompt].format(companies=", ".join(companies), question=question)
     else:
         content = REWRITE_PROMPT.format(companies="\n".join(f"- {c}" for c in companies), question=question)
     payload = {

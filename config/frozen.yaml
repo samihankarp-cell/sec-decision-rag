@@ -1,0 +1,47 @@
+# Frozen benchmark configuration (Step 6, 2026-11-25)
+# Locked on dev split (51 questions) before touching data/splits/test.jsonl.
+frozen_date: "2026-11-25"
+grader: "nvidia/nemotron-3-ultra-550b-a55b"
+writer: "nvidia/nemotron-3.5-super-vl-120b-a12b"
+rewriter: "nvidia/nemotron-3.5-lightning-30b-a3b"
+reranker: "nvidia/nemotron-3.5-rerank-8b"
+decisions_model: "gemini-decision-1"
+
+thresholds:
+  enough_threshold: 0.7   # AUROC 0.94 on dev; 2/51 false "enough"
+  drop_below: 0.2         # 0/75 gold pages lost on dev
+  fact_threshold: 0.5     # dev sweep (0.3..0.7): 0.5 maximizes valid passes (28/31)
+  writer_cap: 10
+  max_rank: 20
+
+configs:
+  D0:
+    ranker: none
+    gated: false
+    judge: none
+  D1:
+    ranker: nemotron
+    gated: false
+    judge: none
+  D3:
+    ranker: decisions
+    gated: true
+    judge: decisions
+    enough_threshold: 0.7
+    drop_below: 0.2
+    fact_threshold: 0.5
+  D4:
+    ranker: nemotron
+    gated: true
+    judge: decisions
+    enough_threshold: 0.7
+    drop_below: 0.2
+    fact_threshold: 0.5
+
+# Note: D2 (Gemini Flash judge) was cancelled by owner decision on 2026-11-25 after 2/51 dev questions.
+
+dev_results_51q:
+  D0: {answered: 51, abstained: 0, accuracy_pct: 54.9, selective_accuracy_pct: 54.9, list_cost_per_q: 0.00150, billed_usd: 0.0000}
+  D1: {answered: 51, abstained: 0, accuracy_pct: 51.0, selective_accuracy_pct: 51.0, list_cost_per_q: 0.00375, billed_usd: 0.0000}
+  D3: {answered: 24, abstained: 27, accuracy_pct: 41.2, selective_accuracy_pct: 87.5, list_cost_per_q: 0.00826, billed_usd: 0.3310}
+  D4: {answered: 28, abstained: 23, accuracy_pct: 43.1, selective_accuracy_pct: 78.6, list_cost_per_q: 0.00583, billed_usd: 0.0979}

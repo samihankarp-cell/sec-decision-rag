@@ -19,7 +19,7 @@ from typing import Annotated, Any, TypedDict
 
 from langgraph.graph import END, StateGraph
 
-from secrag import factcheck, gate, prices, retrieve, writer
+from secrag import deciders, decisions, factcheck, gate, prices, retrieve, writer
 
 EMBED_MODEL = "nvidia/nemotron-3.5-embed-8b"
 RETRY_LABEL_OFFSET = 50   # retry pages are P51.., so labels never clash
@@ -66,27 +66,58 @@ def _memo(cache: dict | None, key: tuple, fn):
 
 
 def build_graph(retriever: "retrieve.Retriever", writer_model: str = writer.WRITER_MODEL,
-                cache: dict | None = None):
+                cache: dict | None = None, config: "str | deciders.DeciderConfig" = "D4"):
     """cache: share one dict between graphs to give several writers identical
     retrieval, gate and fallback results (a fair writer comparison)."""
+    cfg = deciders.get_config(config)
+    judge_model = deciders.FLASH_MODEL if cfg.judge == "flash" else "gemini-decision-1"
+    ask_fn = deciders.flash_ask if cfg.judge == "flash" else decisions.ask
+
+    def _rerank_hits(question: str, hits: list, node: str = "rerank") -> tuple[list, dict | None]:
+        if cfg.ranker == "none" or not hits:
+            return hits, None
+        passages = [f"{h.header}\n\n{h.text}" for h in hits]
+        if cfg.ranker == "decisions":
+            dr = decisions.rank_with_decisions(question, passages)
+            ordered = [hits[i] for i in dr.order]
+            return ordered, _event(node, "gemini-decision-1", dr.input_tokens, cost=dr.cost,
+                                   ms=dr.ms, pages=len(hits))
+        if cfg.ranker == "flash":
+            fr = deciders.rank_with_flash(question, passages)
+            ordered = [hits[i] for i in fr.order]
+            return ordered, _event(node, deciders.FLASH_MODEL, fr.input_tokens, fr.tokens_out,
+                                   cost=fr.cost, ms=fr.ms, pages=len(hits))
+        rr = retrieve.rerank(question, hits)
+        return rr.hits, _event(node, retrieve.RERANK_MODEL, rr.tokens, ms=rr.ms,
+                               pages=len(rr.hits), rejected=rr.rejected)
+
     def _retrieve(s: State) -> dict:
         t0 = retriever.embed_tokens
-        r = retrieve.run_retrieval(retriever, s["question"])
+        r = retrieve.run_retrieval(retriever, s["question"], cfg={**retrieve.PIPELINE, "rerank": False})
         rw = r.rewrite
-        return {"hits": r.hits, "seen_ids": {h.id for h in r.hits}, "query": rw.query, "query_retries": 0,
-                "fact_retries": 0, "feedback": None, "trace": [
-                    _event("rewrite", retrieve.REWRITER_MODEL, rw.tokens_in, rw.tokens_out, ms=rw.ms,
-                           query=rw.query, company=rw.company, fiscal_year=rw.fiscal_year),
-                    _event("embed_query", EMBED_MODEL, retriever.embed_tokens - t0),
-                    _event("rerank", retrieve.RERANK_MODEL, r.rerank_tokens, ms=r.rerank_ms,
-                           pages=len(r.hits), rejected=r.rerank_rejected)]}
+        hits, rr_ev = _rerank_hits(s["question"], r.hits, node="rerank")
+        events = [
+            _event("rewrite", retrieve.REWRITER_MODEL, rw.tokens_in, rw.tokens_out, ms=rw.ms,
+                   query=rw.query, company=rw.company, fiscal_year=rw.fiscal_year),
+            _event("embed_query", EMBED_MODEL, retriever.embed_tokens - t0),
+        ]
+        if rr_ev:
+            events.append(rr_ev)
+        return {"hits": hits, "seen_ids": {h.id for h in hits}, "query": rw.query, "query_retries": 0,
+                "fact_retries": 0, "feedback": None, "trace": events}
 
     def _gate(s: State) -> dict:
+        if not cfg.gated:
+            kept = [gate.Page(f"P{i + 1}", h) for i, h in enumerate(s["hits"][:gate.ROUND_SIZE])]
+            g = gate.GateResult(True, kept, next_rank=len(kept))
+            pages = {p.label: p.block() for p in kept}
+            return {"gate": g, "writer_pages": pages, "trace": []}
         retry = bool(s.get("query_retries"))
         offset = RETRY_LABEL_OFFSET if retry else 0
         carried = s["gate"].kept if retry and s.get("gate") else None   # keep what pass 1 found
-        g = gate.run_gate(s["question"], s["hits"], label_offset=offset, carried=carried)
-        events = [_event("gate", "gemini-decision-1", rd.input_tokens, cost=rd.cost, ms=rd.ms,
+        g = gate.run_gate(s["question"], s["hits"], label_offset=offset, carried=carried,
+                          ask=ask_fn, enough_threshold=cfg.enough_threshold, drop_below=cfg.drop_below)
+        events = [_event("gate", judge_model, rd.input_tokens, cost=rd.cost, ms=rd.ms,
                          round=rd.round, sent=rd.sent, new_scores=rd.new_scores,
                          dropped=rd.dropped, enough=rd.enough) for rd in g.rounds]
         pages = {p.label: p.block() for p in gate.writer_pages(g.kept)}
@@ -107,18 +138,22 @@ def build_graph(retriever: "retrieve.Retriever", writer_model: str = writer.WRIT
         t0 = retriever.embed_tokens
         hits = [h for h in retriever.search(rw.query, k=50, k_each=100, year=rw.fiscal_year, year_boost=0.01)
                 if h.id not in s["seen_ids"]]
-        rr = retrieve.rerank(s["question"], hits)
-        return {"hits": rr.hits, "seen_ids": s["seen_ids"] | {h.id for h in rr.hits}, "query": rw.query,
-                "query_retries": 1, "trace": [
-                    _event("retry_rewrite", retrieve.REWRITER_MODEL, rw.tokens_in, rw.tokens_out, ms=rw.ms,
-                           query=rw.query),
-                    _event("retry_embed_query", EMBED_MODEL, retriever.embed_tokens - t0),
-                    _event("retry_rerank", retrieve.RERANK_MODEL, rr.tokens, ms=rr.ms, pages=len(rr.hits))]}
+        hits, rr_ev = _rerank_hits(s["question"], hits, node="retry_rerank")
+        events = [
+            _event("retry_rewrite", retrieve.REWRITER_MODEL, rw.tokens_in, rw.tokens_out, ms=rw.ms,
+                   query=rw.query),
+            _event("retry_embed_query", EMBED_MODEL, retriever.embed_tokens - t0),
+        ]
+        if rr_ev:
+            events.append(rr_ev)
+        return {"hits": hits, "seen_ids": s["seen_ids"] | {h.id for h in hits}, "query": rw.query,
+                "query_retries": 1, "trace": events}
 
     def _fallback(s: State) -> dict:
         kept = [p.hit for p in gate.writer_pages(s["gate"].kept)]
-        fb = factcheck.page_fallback(s["question"], kept + [h for h in s["hits"] if h not in kept])
-        ev = _event("fallback", "gemini-decision-1", fb.input_tokens, cost=fb.cost, ms=fb.ms,
+        fb = factcheck.page_fallback(s["question"], kept + [h for h in s["hits"] if h not in kept],
+                                     ask=ask_fn, enough_threshold=cfg.enough_threshold)
+        ev = _event("fallback", judge_model, fb.input_tokens, cost=fb.cost, ms=fb.ms,
                     enough=fb.prob, pages=list(fb.pages))
         if fb.enough:
             return {"writer_pages": fb.pages, "trace": [ev]}
@@ -144,17 +179,23 @@ def build_graph(retriever: "retrieve.Retriever", writer_model: str = writer.WRIT
                           facts=w.raw.get("facts"))
         out = {"written": w, "trace": events}
         if not w.ok:
-            why = "; ".join(w.checks) if w.checks else w.answer
-            out.update(outcome="abstained", reason=f"writer could not give a checked answer: {why}")
+            if not cfg.gated:
+                out.update(outcome="answered", answer=w.answer or writer.abstain_message(w))
+            else:
+                why = "; ".join(w.checks) if w.checks else w.answer
+                out.update(outcome="abstained", reason=f"writer could not give a checked answer: {why}")
         return out
 
     def after_write(s: State) -> str:
+        if not cfg.gated:
+            return "answer"
         return "abstain" if s.get("outcome") == "abstained" else "fact_check"
 
     def fact_check_node(s: State) -> dict:
         w = s["written"]
-        fc = factcheck.fact_check(s["question"], w.answer, w.raw, s["writer_pages"])
-        ev = _event("fact_check", "gemini-decision-1", fc.input_tokens, cost=fc.cost, ms=fc.ms,
+        fc = factcheck.fact_check(s["question"], w.answer, w.raw, s["writer_pages"],
+                                  ask=ask_fn, threshold=cfg.fact_threshold)
+        ev = _event("fact_check", judge_model, fc.input_tokens, cost=fc.cost, ms=fc.ms,
                     probs=fc.probs, failed=fc.failed)
         if fc.passed:
             return {"fact": fc, "outcome": "answered", "answer": w.answer, "trace": [ev]}
@@ -169,6 +210,8 @@ def build_graph(retriever: "retrieve.Retriever", writer_model: str = writer.WRIT
         return "abstain" if s.get("outcome") == "abstained" else "write"
 
     def answer_node(s: State) -> dict:
+        if not s.get("outcome"):
+            return {"outcome": "answered", "answer": s["written"].answer}
         return {}
 
     def abstain_node(s: State) -> dict:
@@ -176,7 +219,7 @@ def build_graph(retriever: "retrieve.Retriever", writer_model: str = writer.WRIT
         w, fc = s.get("written"), s.get("fact")
         if not w:
             return {"answer": writer.ABSTAIN_BASE}
-        return {"answer": writer.abstain_message(w, fc.probs if fc else None, factcheck.FACT_THRESHOLD)}
+        return {"answer": writer.abstain_message(w, fc.probs if fc else None, cfg.fact_threshold)}
 
     g = StateGraph(State)
     for name, fn in [("retrieve", retrieve_node), ("gate", gate_node), ("retry_query", retry_query_node),
@@ -188,7 +231,7 @@ def build_graph(retriever: "retrieve.Retriever", writer_model: str = writer.WRIT
     g.add_conditional_edges("gate", after_gate, ["write", "retry_query", "fallback"])
     g.add_edge("retry_query", "gate")
     g.add_conditional_edges("fallback", after_fallback, ["write", "abstain"])
-    g.add_conditional_edges("write", after_write, ["fact_check", "abstain"])
+    g.add_conditional_edges("write", after_write, ["fact_check", "answer", "abstain"])
     g.add_conditional_edges("fact_check", after_fact, ["answer", "write", "abstain"])
     g.add_edge("answer", END)
     g.add_edge("abstain", END)

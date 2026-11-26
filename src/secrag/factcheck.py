@@ -115,7 +115,8 @@ class Fallback:
 
 
 def page_fallback(question: str, candidates: list, label_offset: int = 100,
-                  ask=decisions.ask, images: bool = True) -> Fallback:
+                  ask=decisions.ask, images: bool = True,
+                  enough_threshold: float | None = None) -> Fallback:
     """candidates: Hits, best first. Uses each one's whole page once (several
     chunks can share a page). Labels start at P101 so they never clash."""
     seen, picked = set(), []
@@ -137,4 +138,5 @@ def page_fallback(question: str, candidates: list, label_offset: int = 100,
     prob = a.probs.get("enough", 0.0)
     from secrag.gate import ENOUGH_THRESHOLD
 
-    return Fallback(prob >= ENOUGH_THRESHOLD, prob, blocks, a.input_tokens, a.cost, a.ms)
+    thresh = ENOUGH_THRESHOLD if enough_threshold is None else enough_threshold
+    return Fallback(prob >= thresh, prob, blocks, a.input_tokens, a.cost, a.ms)

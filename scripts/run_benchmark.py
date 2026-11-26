@@ -18,14 +18,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from secrag import db, grader  # noqa: E402
+from secrag import db, deciders, grader  # noqa: E402
 from secrag.agent import ask, build_graph  # noqa: E402
 from secrag.retrieve import Retriever  # noqa: E402
 from secrag.writer import WRITER_MODEL  # noqa: E402
 
 RUNS_DIR = ROOT / "data" / "results" / "runs"
 LEDGER_PATH = ROOT / "data" / "results" / "spend_ledger.jsonl"
-PAID_MODELS = {"gemini-decision-1", "gemini-2.5-flash", "gemini-2.0-flash"}
+PAID_MODELS = {"gemini-decision-1", "gemini-3.8-flash", "gemini-2.5-flash", "gemini-2.0-flash"}
 
 
 def _billed_cost(trace: list[dict]) -> float:
@@ -121,13 +121,24 @@ def _summarize(records: list[dict], grade_keys: list[str]) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--config", default="D4", choices=["D4"])
+    ap.add_argument("--config", default="D4", choices=list(deciders.CONFIGS))
     ap.add_argument("--split", default="dev", choices=["dev", "test"])
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--limit", type=int, default=0, help="optional cap on questions (0 = all)")
     ap.add_argument("--grade", default="", help="comma-separated graders: ultra,kimi")
     ap.add_argument("--grade-only", default="", help="skip running agent; grade existing traces with ultra,kimi")
+    ap.add_argument("--enough-threshold", type=float, default=None)
+    ap.add_argument("--fact-threshold", type=float, default=None)
     args = ap.parse_args()
+
+    cfg = deciders.get_config(args.config)
+    if args.enough_threshold is not None or args.fact_threshold is not None:
+        from dataclasses import replace
+        cfg = replace(
+            cfg,
+            enough_threshold=args.enough_threshold if args.enough_threshold is not None else cfg.enough_threshold,
+            fact_threshold=args.fact_threshold if args.fact_threshold is not None else cfg.fact_threshold,
+        )
 
     workers = max(1, min(args.workers, 3))
     split_path = ROOT / "data" / "splits" / f"{args.split}.jsonl"
@@ -150,7 +161,7 @@ def main() -> None:
             def _get_graph():
                 if not hasattr(local, "graph"):
                     ret = Retriever(db.connect())
-                    local.graph = build_graph(ret, WRITER_MODEL)
+                    local.graph = build_graph(ret, WRITER_MODEL, config=cfg)
                 return local.graph
 
             def _run_one(row: dict) -> dict:

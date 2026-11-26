@@ -99,13 +99,19 @@ def main(args) -> None:
     print(f"{'mode':<10}" + "".join(f"Recall@{k:<6}" for k in KS))
     for mode in modes:
         print(f"{mode:<10}" + "".join(f"{hits[mode][k] / n:<13.0%}" for k in KS))
+    for mode in modes:  # where the gold page landed (rank numbers only)
+        fr = [json.loads(l)["first_gold_rank"][mode] for l in out.open(encoding="utf-8")]
+        b = {"1-5": 0, "6-20": 0, "21-50": 0, "missing": 0}
+        for x in fr:
+            b["missing" if x is None else "1-5" if x <= 5 else "6-20" if x <= 20 else "21-50"] += 1
+        print(f"gold rank buckets ({mode}): {b}")
     print(f"per-question details: {out.relative_to(ROOT)}")
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--embedder", default="nim", choices=["nim", "gemini"])
-    ap.add_argument("--prompt", default="v1", choices=["v1", "v2"])
+    ap.add_argument("--prompt", default="v1", choices=["v1", "v2", "s1", "s2", "s3", "s4", "s124"])
     ap.add_argument("--structured", action="store_true")
     ap.add_argument("--year-boost", type=float, default=0.0)
     ap.add_argument("--year-guard", action="store_true", help="strip years the question doesn't contain")

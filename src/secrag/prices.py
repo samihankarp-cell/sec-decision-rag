@@ -20,6 +20,12 @@ PRICES: dict[str, Price] = {
     "gemini-decision-1": Price(
         0.10, 0.0, "https://ai.google.dev/gemini-api/docs/pricing",
         "output is free; shared input billed once per call"),
+    "gemini-2.5-flash": Price(
+        0.30, 2.50, "https://ai.google.dev/gemini-api/docs/pricing",
+        "Gemini 2.5 Flash paid tier (text/image input, output)"),
+    "gemini-3.8-flash": Price(
+        0.75, 3.75, "https://ai.google.dev/gemini-api/docs/pricing",
+        "Gemini 3.8 Flash paid tier (promo through 2026-12-31)"),
     "mistralai/mistral-large-4-1t-a52b": Price(
         1.36, 4.18, "https://getdeploying.com/llms/mistral-large-4",
         "Mistral first-party list price via aggregator; launch sale (0.68/2.09) ended 2026-10-22"),

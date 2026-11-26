@@ -490,3 +490,9 @@ vs. accuracy chart. Those are the project.
   model gets built before Step 4.
 - ~~Calculator tool~~ Decided 2026-11-24: **added to Step 4** (see the
   calculator section under the gate design).
+- ~~Benchmark budget and D1~~ Decided 2026-11-25 (user):
+  - **$5 billed in total for Steps 5–7.** Stop and ask before going over.
+  - **D1 = the Nemotron reranker** (`nvidia/nemotron-3.5-rerank-8b`), not
+    Cohere via Bedrock, so Steps 5–7 need no AWS.
+  - Steps 5–7 are built by a Gemini coding agent from
+    `docs/handoff/benchmark-steps-5-7.md`.

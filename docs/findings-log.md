@@ -133,6 +133,29 @@ data/parsed_nemo, DB `secrag_v3`; old parse and DB untouched).
   change. Here the bundle helped (+11 questions), but a single 51-question run
   can't tell a 3-question effect from luck.
 
+## 2026-11-25 — Test run, our agent only (D4): 53.5% accuracy, 75.7% when it answers
+
+The owner chose to report our agent alone (no rival configs). One run over the
+99 locked test questions (sha256 checked first), settings as built, nothing tuned.
+Graded by Nemotron 3 Ultra (93% agreement with the owner's labels, kappa 0.865).
+- Answered 70, abstained 29 (29.3%), wrong 17.
+- Accuracy 53/99 = **53.5%** (95% bootstrap CI 44.4-63.6%).
+- Selective accuracy 53/70 = **75.7%** (CI 65.3-85.5%).
+- Cost $0.0056 per question at list price ($0.55 total); $0.18 billed (Decisions).
+- Latency p50 31.5s, p95 56.9s (2 workers).
+- **Lesson:** the gate trades coverage for trust; about 3 in 4 answers it gives are right.
+
+## 2026-11-25 — Step 6: D0–D4 dev ablation (D3 reaches 87.5% selective accuracy; D2 cancelled by owner)
+
+Refactored `src/secrag/agent.py` and added `src/secrag/deciders.py` so all decider configs share the exact same retrieval pool and writer (49/49 offline tests passing). Ran D0, D1, D3, and D4 across all 51 dev questions (graded by Nemotron 3 Ultra):
+- **D0** (no rerank, no gate): 51/51 answered, **54.9%** accuracy, \$0.00150/q list, \$0.0000 billed.
+- **D1** (Nemotron reranker, no gate): 51/51 answered, **51.0%** accuracy, \$0.00375/q list, \$0.0000 billed.
+- **D3** (Decisions rank + gate + fact check): 24/51 answered (52.9% abstain), **41.2%** accuracy, **87.5%** selective accuracy, \$0.00826/q list, \$0.3310 billed.
+- **D4** (Nemotron reranker + Decisions gate + fact check): 28/51 answered (45.1% abstain), **43.1%** accuracy, **78.6%** selective accuracy, \$0.00583/q list, \$0.0979 billed.
+- **D2** (`gemini-3.8-flash` judge): `gemini-2.5-flash` returned 404 for new users; switched to `gemini-3.8-flash` (\$0.75/\$3.75 per 1M), then cancelled by the owner after 2/51 dev questions (~\$0.074 billed) to focus on Decisions vs. ungated baselines.
+- **Tuning & freeze:** Swept `fact_threshold` on D4 dev traces (`0.3`–`0.7`); `0.5` maximizes valid passes (28/31 vs 27 at 0.6/0.7 and 25 at 0.4). Froze all thresholds in `config/frozen.yaml`.
+- **Lesson:** Gating trades overall coverage (~45–53% abstention) for dramatic precision on answered questions: **87.5% selective accuracy** (D3) and **78.6%** (D4) vs **51–55%** when ungated (D0/D1).
+
 ## 2026-11-25 — Step 5: D4 dev baseline (43.1% acc, 78.6% selective) and grader picked (Nemotron 3 Ultra, κ = 0.865)
 
 Built the resumable benchmark runner (`scripts/run_benchmark.py`), the LLM-as-judge grader (`src/secrag/grader.py`), and the 30-answer hand-labeling page (`scripts/label_server.py`, `scripts/label_page.html`), with 6 new offline tests (44/44 passing).

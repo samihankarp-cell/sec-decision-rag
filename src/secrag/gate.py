@@ -75,7 +75,9 @@ def carry(kept: list[Page], new: list[Page], drop_below: float = DROP_BELOW) -> 
 
 def run_gate(question: str, hits: list, start_rank: int = 0, label_offset: int = 0,
              ask: Callable = decisions.ask, max_rank: int = MAX_RANK,
-             carried: list[Page] | None = None) -> GateResult:
+             carried: list[Page] | None = None,
+             enough_threshold: float = ENOUGH_THRESHOLD,
+             drop_below: float = DROP_BELOW) -> GateResult:
     """hits: reranked list. start_rank / label_offset let a query retry run the
     same gate on a fresh list without clashing labels. carried: pages kept by
     an earlier pass; they join every round and are never re-scored (3M dev
@@ -95,12 +97,12 @@ def run_gate(question: str, hits: list, start_rank: int = 0, label_offset: int =
         for p in new:
             p.score = a.probs.get(f"page_{p.label}")
         enough = a.probs.get("enough", 0.0)
-        kept, dropped = carry(kept, new)
+        kept, dropped = carry(kept, new, drop_below=drop_below)
         result.rounds.append(RoundLog(rnd, [p.label for p in sent],
                                       {p.label: p.score for p in new}, dropped,
                                       enough, a.input_tokens, a.cost, a.ms))
         result.kept, result.next_rank = kept, rank
-        if enough >= ENOUGH_THRESHOLD:
+        if enough >= enough_threshold:
             result.enough = True
             break
     return result

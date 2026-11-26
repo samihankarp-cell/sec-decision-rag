@@ -1,0 +1,92 @@
+@import "tailwindcss";
+
+/* Midnight precision instrument: near-black surfaces, hairline borders, paper-white type, one acid-lime action. */
+@theme {
+  --color-void: #08090a;
+  --color-carbon: #0f1011;
+  --color-obsidian: #161718;
+  --color-graphite: #23252a;
+  --color-smoke: #383b3f;
+  --color-ash: #62666d;
+  --color-fog: #8a8f98;
+  --color-mist: #d0d6e0;
+  --color-bone: #e5e5e6;
+  --color-paper: #ffffff;
+  --color-lime: #e4f222;
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-mono-jb), ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@layer base {
+  html {
+    background: var(--color-void);
+    color: var(--color-mist);
+    color-scheme: dark;
+    scroll-behavior: smooth;
+    -webkit-text-size-adjust: 100%;
+    scrollbar-color: var(--color-smoke) var(--color-void);
+    scrollbar-width: thin;
+  }
+  body {
+    font-family: var(--font-sans);
+    font-size: 16px;
+    line-height: 1.5;
+    font-feature-settings: "cv01", "ss03", "zero";
+    -webkit-font-smoothing: antialiased;
+    min-height: 100svh;
+  }
+  ::selection {
+    background: rgba(228, 242, 34, 0.9);
+    color: var(--color-void);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-mist);
+    outline-offset: 3px;
+    border-radius: 4px;
+  }
+  a {
+    text-underline-offset: 4px;
+  }
+}
+
+@layer components {
+  /* Card: carbon surface, hairline defined by an inset ring, no outer shadow */
+  .card {
+    background: var(--color-carbon);
+    border-radius: 12px;
+    box-shadow: inset 0 0 0 1px var(--color-graphite);
+  }
+  .rule {
+    height: 1px;
+    background: var(--color-graphite);
+  }
+  .h-display {
+    font-weight: 510;
+    letter-spacing: -0.022em;
+    line-height: 1;
+    color: var(--color-paper);
+  }
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@keyframes rise {
+  from { opacity: 0; transform: translateY(10px); }
+}
+@keyframes grow {
+  from { transform: scaleX(0); }
+}
+.rise {
+  animation: rise 0.7s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: var(--d, 0ms);
+}
+.grow {
+  transform-origin: left center;
+  animation: grow 0.9s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: var(--d, 200ms);
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .rise, .grow { animation: none; }
+}

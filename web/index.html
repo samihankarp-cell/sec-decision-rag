@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Decision-Gated RAG · Answers from SEC filings</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300..600&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css?v=4">
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.13.0/dist/gsap.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.13.0/dist/ScrollTrigger.min.js"></script>
+  <script>
+    // Backend hook: uncomment when the API server exists.
+    // window.SECRAG_API = "http://localhost:8000";
+  </script>
+</head>
+<body>
+<template id="mark-tpl">
+  <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true">
+    <rect x="1" y="1" width="18" height="18" rx="5" fill="none" stroke="#fff" stroke-width="1.6"/>
+    <path d="M5 13.5h3.2V6.5M9.8 13.5h4.7" stroke="#fff" stroke-width="1.6" stroke-linecap="round" fill="none"/>
+    <circle cx="14.5" cy="7" r="1.8" fill="#e4f222"/>
+  </svg>
+</template>
+
+<nav class="nav">
+  <div class="wrap">
+    <a class="brand" href="#top" id="brand">Gated RAG</a>
+    <a class="link" href="#how">How it works</a>
+    <a class="link" href="#why">Why a gate</a>
+    <a class="link" href="#bench">Benchmark</a>
+    <a class="link" href="#stack">Stack</a>
+    <div class="right">
+      <span class="badge lime" id="mode-badge"><span class="live-dot"></span>Demo data</span>
+      <button class="btn-ghost" id="new-chat" type="button">New chat</button>
+    </div>
+  </div>
+</nav>
+
+<!-- ============ CHAT ============ -->
+<main class="chat" id="top">
+  <canvas id="bg" aria-hidden="true"></canvas>
+  <div class="thread" id="thread">
+    <div class="col" id="msgs">
+      <div class="empty" id="empty">
+        <div class="mark" id="empty-mark"></div>
+        <h1>Ask the filings.</h1>
+        <p>Answers from real 10-K, 10-Q and 8-K filings, with every number cited and checked. If the evidence isn't there, it says so.</p>
+        <div class="suggest" id="suggest"></div>
+      </div>
+    </div>
+  </div>
+  <div class="dock">
+    <div class="col">
+      <form class="composer" id="composer" autocomplete="off">
+        <textarea id="q" rows="1" placeholder="Ask about a company's SEC filing…" aria-label="Message"></textarea>
+        <div class="row">
+          <select id="decider" aria-label="Decider config">
+            <option value="D4" selected>D4 · reranker + Decisions</option>
+            <option value="D3">D3 · Decisions only</option>
+            <option value="D2">D2 · Gemini Flash judge</option>
+            <option value="D1">D1 · reranker, no gate</option>
+            <option value="D0">D0 · search order, no gate</option>
+          </select>
+          <span class="hint mono">Enter to send · Shift+Enter for a new line</span>
+          <button class="send" id="send" type="submit" aria-label="Send" disabled>
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg>
+          </button>
+        </div>
+      </form>
+      <div class="fine">Demo answers use sample data · <a href="#how">How it works ↓</a></div>
+    </div>
+  </div>
+</main>
+
+<!-- ============ PROJECT INFO ============ -->
+<section class="info" id="how">
+  <div class="wrap">
+    <div class="eyebrow reveal">01 · How it works</div>
+    <h2 class="h2 reveal">Four steps. Each one can say no.</h2>
+    <p class="lede reveal">The agent is a LangGraph state machine. Below is its real graph, replaying your last question: the gate can send it back to search, and the fact check can send it back to rewrite.</p>
+    <div class="card map-card reveal">
+      <div class="card-head"><h3>Agent graph</h3>
+        <div class="right"><span class="mono faint" id="map-q"></span><button class="btn-ghost" id="replay" type="button">Replay</button></div></div>
+      <svg id="map" viewBox="0 0 800 330" role="img" aria-label="Animated map of the agent's steps"></svg>
+      <div class="map-foot mono faint">
+        <span class="meter">time <b id="m-time">0.0s</b></span>
+        <span class="meter">model calls <b id="m-calls">0</b></span>
+        <span class="meter">cost <b id="m-cost">$0.0000</b> list price</span>
+      </div>
+    </div>
+    <div class="steps4">
+      <div class="rail"></div>
+      <div class="stepc reveal"><div class="n">01</div><h4>Retrieve</h4><p>A small model rewrites the question into a search query. Keyword and vector search run together, then a reranker orders the top 50.</p><div class="tag badge">92% gold page in top 5</div></div>
+      <div class="stepc reveal"><div class="n">02</div><h4>Gate</h4><p>A judge scores whether the pages are enough to answer. If not, it widens in rounds of 5 down to rank 20, then tries one new search.</p><div class="tag badge">enough at 0.7 · drop below 0.2</div></div>
+      <div class="stepc reveal"><div class="n">03</div><h4>Write + calculate</h4><p>The writer pulls the numbers and names a formula. Python does the maths, never the model. Every figure must cite a page.</p><div class="tag badge">no eval, ast-based</div></div>
+      <div class="stepc reveal"><div class="n">04</div><h4>Fact check</h4><p>Each claim is checked against the pages it cites. Fail twice and the agent abstains, showing only the figures that passed.</p><div class="tag badge">abstain over guess</div></div>
+    </div>
+  </div>
+</section>
+
+<section class="info" id="why">
+  <div class="wrap split">
+    <div>
+      <div class="eyebrow reveal">02 · Why a gate</div>
+      <h2 class="h2 reveal">A confident wrong answer is worse than “not enough.”</h2>
+      <p class="lede reveal">In finance, a made-up number costs more than an honest gap. So the system is scored on when it answers and when it holds back, not just on accuracy.</p>
+    </div>
+    <div class="card quote-card reveal">
+      <div class="big">The rewriter once guessed “Microsoft” for a question that named no company. The filter hid the right page, and nothing failed loudly.</div>
+      <div class="src2 mono faint">From the findings log · fixed by letting “don't know” be a valid output</div>
+    </div>
+  </div>
+</section>
+
+<section class="info" id="bench">
+  <div class="wrap">
+    <div class="eyebrow reveal">03 · Benchmark</div>
+    <h2 class="h2 reveal">Five deciders, one benchmark.</h2>
+    <p class="lede reveal">Same retrieval and same writer. Only the decision points change: who orders the pages, who says there is enough evidence, and who checks the answer. Scored on FinanceBench.</p>
+    <div class="stats">
+      <div class="card stat reveal"><span class="badge ok">Measured · dev set</span><div class="n" data-count="92" data-suffix="%">0%</div><div class="l">Gold page in the top 5 after rewrite, fusion and rerank</div></div>
+      <div class="card stat reveal"><span class="badge ok">Measured · dev set</span><div class="n" data-count="0.94" data-dec="2">0.00</div><div class="l">Gate AUROC: how well “enough evidence?” separates good from bad</div></div>
+      <div class="card stat reveal"><span class="badge">Corpus</span><div class="n" data-count="19251">0</div><div class="l">Filing chunks indexed for hybrid keyword + vector search</div></div>
+    </div>
+    <div class="card reveal" style="margin-top:16px">
+      <div class="card-head"><h3>Results</h3><div class="right"><span class="badge">Runs pending · Steps 5–7</span></div></div>
+      <table class="bench">
+        <thead><tr><th>Config</th><th class="hide-sm">Ranking</th><th class="hide-sm">Gate + fact check</th><th>Accuracy</th><th>Abstains</th><th>Cost / question</th></tr></thead>
+        <tbody id="bench-rows"></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section class="info" id="stack">
+  <div class="wrap">
+    <div class="eyebrow reveal">04 · Stack</div>
+    <h2 class="h2 reveal">Small models where they work, judges where it matters.</h2>
+    <div class="stack">
+      <div class="card reveal"><h4>Orchestration</h4><p>LangGraph state machine with conditional edges for retry, fallback and abstain.</p><span class="mono">langgraph</span></div>
+      <div class="card reveal"><h4>Search</h4><p>Postgres with pgvector for vectors plus keyword search, fused and reranked.</p><span class="mono">pgvector · nemotron-3.5-embed-8b · rerank-8b</span></div>
+      <div class="card reveal"><h4>Decisions</h4><p>Calibrated yes/no probabilities for the gate and the fact check.</p><span class="mono">Gemini Decisions API (v1beta)</span></div>
+      <div class="card reveal"><h4>Writer</h4><p>Writes the answer with citations and calls tools for every calculation.</p><span class="mono">nemotron-3.5-super</span></div>
+      <div class="card reveal"><h4>Calculator</h4><p>About 20 standard finance formulas, plus a safe general calculator.</p><span class="mono">python ast · no eval</span></div>
+      <div class="card reveal"><h4>Data</h4><p>FinanceBench questions over real 10-K, 10-Q and 8-K filings.</p><span class="mono">FinanceBench</span></div>
+    </div>
+  </div>
+</section>
+
+<footer><div class="wrap"><span>Decision-Gated RAG</span><span>·</span><span>Portfolio project</span><span>·</span><span class="mono">demo answers use sample data</span></div></footer>
+
+<script type="module" src="app.js?v=4"></script>
+</body>
+</html>
