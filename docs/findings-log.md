@@ -3,6 +3,47 @@
 Things that broke or surprised us, what we did, and what they teach. Each
 one is a ready-made interview story. Newest first.
 
+## 2026-11-26 — Locked test with v3: 55.6% (was 53.5%), 80.9% when it answers; dev's +22 points did not transfer
+
+One disclosed re-run of the 99 locked test questions (sha256 matched
+data/splits/test.sha256 first), v3 pipeline (writer v2, quote fix, Nemotron
+Parse, DB secrag_v3), nothing tuned on test.
+
+| | v1 test | v3 test |
+|---|---|---|
+| Correct | 53 (53.5%) | 55 (55.6%) |
+| Selective accuracy | 75.7% | 80.9% |
+| Wrong answers | 17 | 13 |
+| Abstained | 29 | 31 |
+| Billed | $0.18 | $0.17 |
+
+- Per question: 11 became correct, 9 stopped being correct (net +2). 7 of the
+  17 old wrong answers now abstain instead.
+- Where v3 still loses its 44 points (stage counts only, no test question read):
+  13 wrong answers, 11 writer answers failing the Python checks (mostly calculator
+  misuse), 10 gate refusals (best 0.17-0.70), 6 fact-check blocks, 4 "info missing".
+- **Lesson:** dev said 43% → 65%; the locked test said 53.5% → 55.6%. We chose
+  what to fix by reading dev failures, so even general fixes favour dev, and 51
+  questions swing several points per run. The gain that held is trust: 4 in 5
+  answers right instead of 3 in 4, and fewer wrong answers.
+
+**Calculator fix (dev evidence only).** On dev the writer kept writing earlier
+results straight into formulas: `(c1 + c2 + c3) / 3`, `{c1} / 17606 * 100`,
+`average(c1, c2)` — rejected as unknown names or as Python sets. Fix: calculator
+formulas may name earlier results (`c1` or `{c1}`), `average()` is allowed, and
+any other number in a formula must equal a checked input or be a standard
+constant (100, 1000, 365, 360, 12, 4, 3, 2, 1, 0), closing a loophole where a
+typed number skipped the quote check. Offline replay of saved dev replies: 3
+blocked answers now pass (Corning, Activision right; MGM 9.1% wrong, a nested
+average). Live dev run (v4): 33/51 again, selective 76.7%. MGM and Boeing
+segments became correct; Pfizer and Foot Locker flipped to abstain for unrelated
+reasons; Adobe and AmEx now answer wrongly (definition / "not applicable").
+- The run exposed a bug in the rounding fix: "Round your answer to two decimal
+  places" was not recognised, so Corning's right DPO came out 63.9 (gold 63.86).
+  Fixed: up to three words may sit between "round" and "to".
+- **Decision:** stop iterating against dev here; run-to-run noise (±several
+  questions on 51) is now larger than the effect of single fixes.
+
 ## 2026-11-26 — v2 writer, Nemotron Parse (v3): dev 43% → 65%; the parser alone is +3 and within noise
 
 All on the 51 dev questions, D4, graded by Nemotron 3 Ultra. Nothing tuned to

@@ -147,8 +147,8 @@ _BIN = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, as
 
 def calculator(formula: str, values: dict[str, float]) -> float:
     """Evaluate e.g. "capex / revenue * 100" with named values. Anything other
-    than numbers, known names, + - * /, brackets, unary minus and round(x, n)
-    is refused, so a model can't run code through this."""
+    than numbers, known names, + - * /, brackets, unary minus, round(x, n)
+    and average(x, y, ...) is refused, so a model can't run code through this."""
     try:
         tree = ast.parse(formula, mode="eval")
     except SyntaxError as e:
@@ -173,6 +173,10 @@ def calculator(formula: str, values: dict[str, float]) -> float:
                 and not node.keywords and 1 <= len(node.args) <= 2):
             args = [ev(a) for a in node.args]
             return round(args[0], int(args[1])) if len(args) == 2 else round(args[0])
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "average"
+                and not node.keywords and node.args):          # writer habit seen on dev, 2026-11-26
+            args = [ev(a) for a in node.args]
+            return sum(args) / len(args)
         raise ToolError(f"not allowed in a formula: {ast.dump(node)[:60]}")
 
     return ev(tree)

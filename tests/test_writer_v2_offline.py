@@ -130,12 +130,61 @@ def test_scale_unit_is_not_doubled():
     ("What share? Answer in percents, rounded to two decimal places.", "73.33%"),
     ("What share, rounded to the nearest whole number?", "73%"),
     ("What share?", "73.33%"),
+    ("What share? Round your answer to one decimal place.", "73.3%"),          # dev v4 bug, 2026-11-26
+    ("What share? Please round the final answer to one decimal place.", "73.3%"),
+    ("What share? Answer rounded to 1 decimal place.", "73.3%"),
 ])
 def test_rounding_follows_the_question(question, expected):
     calcs = [{"id": "c1", "tool": "calculator", "formula": "cogs / sales * 100", "unit": "%",
               "inputs": [{"param": "cogs", **COGS}, {"param": "sales", **SALES}]}]
     answer, _, _ = writer.finish(raw(calcs, answer="It was {c1}."), PAGES, question)
     assert answer == f"It was {expected}."
+
+
+# ------------------------------------------------ formulas may name earlier results (2026-11-26)
+def three_margins_then(formula, ref_inputs=None):
+    margin = lambda cid: {"id": cid, "tool": "calculator", "formula": "cogs / sales * 100", "unit": "%",
+                          "inputs": [{"param": "cogs", **COGS}, {"param": "sales", **SALES}]}
+    ref_inputs = ref_inputs if ref_inputs is not None else []
+    return [margin("c1"), margin("c2"), margin("c3"),
+            {"id": "c4", "tool": "calculator", "formula": formula, "unit": "%", "inputs": ref_inputs}]
+
+
+@pytest.mark.parametrize("formula", ["(c1 + c2 + c3) / 3", "({c1} + {c2} + {c3}) / 3", "average(c1, c2, c3)"])
+def test_formula_can_name_earlier_results(formula):
+    refs = [{"param": p, "value": 0, "unit": "%", "page": c, "quote": ""} for p, c in zip("abc", ["c1", "c2", "c3"])]
+    answer, problems, results = writer.finish(raw(three_margins_then(formula, refs), answer="It averaged {c4}."),
+                                              PAGES, "What was the average?")
+    assert problems == [], problems
+    assert results[3].value == pytest.approx(73.333, abs=0.01) and answer == "It averaged 73.33%."
+
+
+def test_formula_cannot_name_a_later_or_missing_result():
+    calcs = three_margins_then("(c1 + c9) / 2")
+    _, problems, _ = writer.finish(raw(calcs, answer="It was {c4}."), PAGES, "What?")
+    assert any("c9" in p for p in problems)
+    calcs = three_margins_then("c4 * 2")
+    _, problems, _ = writer.finish(raw(calcs, answer="It was {c4}."), PAGES, "What?")
+    assert any("c4" in p for p in problems)
+
+
+def test_formula_number_must_be_a_checked_input_or_a_standard_constant():
+    ok = [{"id": "c1", "tool": "calculator", "formula": "cogs / 12000 * 100", "unit": "%",
+           "inputs": [{"param": "cogs", **COGS}, {"param": "sales", **SALES}]}]      # 12000 = the checked sales input
+    _, problems, _ = writer.finish(raw(ok, answer="It was {c1}."), PAGES, "What?")
+    assert problems == []
+    days = [{"id": "c1", "tool": "calculator", "formula": "365 * inv / cogs", "unit": "days",
+             "inputs": [{"param": "inv", **INV_22}, {"param": "cogs", **COGS}]}]      # 365 = a standard constant
+    _, problems, _ = writer.finish(raw(days, answer="It was {c1}."), PAGES, "What?")
+    assert problems == []
+    sneaky = [{"id": "c1", "tool": "calculator", "formula": "cogs / 15000 * 100", "unit": "%",
+               "inputs": [{"param": "cogs", **COGS}]}]                                # 15000 is on no page
+    _, problems, _ = writer.finish(raw(sneaky, answer="It was {c1}."), PAGES, "What?")
+    assert any("15000" in p for p in problems)
+
+
+def test_prompt_shows_naming_earlier_results():
+    assert "(c1 + c2 + c3) / 3" in writer.PROMPT
 
 
 # ------------------------------------------------ quote check: "..." gaps and escaped text

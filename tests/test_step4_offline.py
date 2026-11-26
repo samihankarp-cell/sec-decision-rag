@@ -141,7 +141,7 @@ def test_several_calculations_for_a_comparison():
     # Boeing-style: two margins, then compare
     raw = good_raw(calculations=[
         calc("c1", "net_margin", None, None, [{"param": "net_income", **CAPEX}, {"param": "revenue", **REVENUE}]),
-        calc("c2", "calculator", "capex / revenue * 200", "%")],
+        calc("c2", "calculator", "capex / revenue * 100 * 2", "%")],   # v3 rule: only standard constants
         answer="Yes. It rose from {c1} to {c2}.")
     answer, problems, results = writer.finish(raw, PAGES, "Did it rise?")
     assert problems == [] and len(results) == 2 and answer == "Yes. It rose from 5.11% to 10.22%."
@@ -180,10 +180,10 @@ def test_yes_no_question_needs_yes_or_no_first():
 
 
 def test_calculator_unit_is_written():
-    raw = good_raw(calculations=[calc(formula="capex / revenue * 100 - 5", unit="percentage points")],
-                   answer="It was {c1}.")
+    raw = good_raw(calculations=[calc(formula="capex / revenue * 100 - 4", unit="percentage points")],
+                   answer="It was {c1}.")                     # v3 rule: only standard constants (was "- 5")
     answer, problems, _ = writer.finish(raw, PAGES, Q)
-    assert problems == [] and answer == "It was 0.11 percentage points."
+    assert problems == [] and answer == "It was 1.11 percentage points."
 
 
 # ---------------------------------------------------------------- gate

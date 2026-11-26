@@ -103,6 +103,10 @@ Numbers. Every number you use comes from a passage and is recorded with:
      c2), set that input's "page" to the earlier id ("c1"), "quote" to "" and "value" to 0.
      Python puts in c1's exact result. Only calculation inputs may do this, and only with
      the id of an earlier calculation.
+   - A "calculator" formula may also use an earlier result by its id, e.g.
+     "(c1 + c2 + c3) / 3" or "average(c1, c2)". Write ids without braces in formulas.
+     Any other number in a formula must be one of its inputs (except constants like
+     100 or 365).
    - In the answer, write the placeholder {{c1}}, {{c2}}, ... where each computed value goes,
      with no unit after it: Python fills in the value and its unit. These are the only
      placeholders allowed.
@@ -315,7 +319,9 @@ def _unit_tail(unit: str) -> str:
 
 
 _WORD_DECIMALS = {"zero": 0, "no": 0, "one": 1, "two": 2, "three": 3, "four": 4}
-_ROUND_RE = re.compile(r"round(?:ed|ing)?\s+(?:it\s+|the\s+answer\s+)?to\s+(?:the\s+nearest\s+)?"
+# up to three words between "round" and "to": "Round your answer to two decimal
+# places" was missed on dev v4 (Corning DPO 63.9 vs 63.86), 2026-11-26
+_ROUND_RE = re.compile(r"round(?:ed|ing)?\s+(?:[a-z]+\s+){0,3}?to\s+(?:the\s+nearest\s+)?"
                        r"(\d|zero|no|one|two|three|four)\s+decimal", re.I)
 _WHOLE_RE = re.compile(r"(nearest|to\s+a)\s+(whole\s+number|integer)", re.I)
 
@@ -353,6 +359,45 @@ def _unit_for(result: formulas.ToolResult, calc: dict, ref_units: dict | None = 
     return result.unit
 
 
+# Numbers a formula may contain without being a checked input: scale and
+# calendar constants. Any other number must be one of the calculation's
+# checked inputs, so nothing reaches the maths without a quote (2026-11-26).
+FORMULA_CONSTANTS = {0.0, 1.0, 2.0, 3.0, 4.0, 12.0, 100.0, 360.0, 365.0, 1000.0}
+_FORMULA_ID = re.compile(r"\{\s*(c\d+)\s*\}")
+
+
+def _prepare_formula(formula: str, calc: dict, earlier: list, by_id: dict) -> tuple[str, dict, list[str]]:
+    """Calculator formulas may name an earlier result: "(c1 + c2 + c3) / 3",
+    also written "{c1}" (the writer's habit on dev, 2026-11-26). Returns the
+    formula without braces, the earlier results it uses, and any problems."""
+    import ast
+    formula = _FORMULA_ID.sub(r"\1", formula)
+    try:
+        tree = ast.parse(formula, mode="eval")
+    except SyntaxError:
+        return formula, {}, []                     # the calculator reports it
+    params = {i.get("param") for i in calc.get("inputs", [])}
+    extra, errs = {}, []
+    for name in sorted({n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}):
+        if name in params or not _REF.match(name):
+            continue
+        if name not in earlier:
+            errs.append(f"the formula uses {name!r}, which is not an earlier calculation")
+        elif name not in by_id:
+            errs.append(f"needs the result of [{name!r}], which did not run")
+        else:
+            extra[name] = by_id[name]
+    checked = [abs(float(i.get("value", 0))) for i in calc.get("inputs", []) if not is_ref(i)]
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) \
+                and not isinstance(node.value, bool):
+            v = abs(float(node.value))
+            if v not in FORMULA_CONSTANTS and not any(abs(v - x) < 1e-9 for x in checked):
+                errs.append(f"the number {node.value:g} in the formula is not a checked input; "
+                            f"add it as an input with its page and quote")
+    return formula, extra, errs
+
+
 def finish(raw: dict, pages: dict[str, str], question: str = "") -> tuple[str, list[str], list]:
     """Run the checks and the tools; fill placeholders into the answer."""
     if not raw:
@@ -368,8 +413,16 @@ def finish(raw: dict, pages: dict[str, str], question: str = "") -> tuple[str, l
                 continue
             inputs = {i["param"]: by_id[i["page"].strip()] if is_ref(i) else float(i["value"])
                       for i in c.get("inputs", [])}
+            formula = c.get("formula")
+            if c.get("tool") == "calculator" and formula:
+                earlier = [x.get("id") for x in raw["calculations"][:raw["calculations"].index(c)]]
+                formula, extra, errs = _prepare_formula(formula, c, earlier, by_id)
+                if errs:
+                    problems += [f"calculation {c.get('id')}: {e}" for e in errs]
+                    continue
+                inputs.update(extra)
             try:
-                r = formulas.run_tool(c["tool"], inputs, c.get("formula"), c.get("unit"))
+                r = formulas.run_tool(c["tool"], inputs, formula, c.get("unit"))
             except formulas.ToolError as e:
                 problems.append(f"calculation {c.get('id')}: {e}")
                 continue
