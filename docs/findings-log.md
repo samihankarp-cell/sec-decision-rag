@@ -3,6 +3,35 @@
 Things that broke or surprised us, what we did, and what they teach. Each
 one is a ready-made interview story. Newest first.
 
+## 2026-11-26 — Writer swap on the locked test: gpt-5.4-mini 70.7% vs Nemotron 74.7%
+
+Owner's request: the always-answer config (D1, no Decisions API) with only the
+writer changed to OpenAI gpt-5.4-mini. Same retrieval, same pages, same prompt
+and JSON schema, temperature 0, reasoning off (`reasoning_effort: none`, to
+match Nemotron's thinking-off), same Nemotron Ultra grader. No prompt changes
+for the new model. Run: `run_benchmark.py --config D1 --writer gpt-5.4-mini
+--split test --grade ultra`.
+
+| | Nemotron 3.5 Super (120B, 12B active) | gpt-5.4-mini |
+|---|---|---|
+| Correct | **74 (74.7%)** | 70 (70.7%) |
+| Writer tokens in / out | 628K / 62K | 649K / 50K |
+| Writer retries (failed Python checks) | 9 | 25 |
+| Writer cost, list price | $0.125 | $0.710 |
+| Cost per question, list (whole pipeline) | **$0.0034** | $0.0093 |
+| Latency p50 / p95 | 43 s / 65 s | **20 s / 32 s** |
+| Writer call p50 | 16.8 s | **2.3 s** |
+
+- Billed: $0 for both (NIM free tier; OpenAI free shared-traffic daily
+  allowance, ~700K of 2.5M tokens). gpt-5.4-mini priced at $0.75 / $4.50 per 1M.
+- Agreement: both right on 64, only Nemotron 10, only gpt-5.4-mini 6, neither 19.
+  A 4-question gap on 99 is within noise: call it a tie on accuracy.
+- gpt-5.4-mini failed the quote / number / format checks almost 3× as often; the
+  retry caught most of them.
+- **Lesson:** the pipeline, not the model size, carries the accuracy here; a
+  12B-active open writer matches a current closed small model at about a third
+  of the cost, while the closed model is about 2× faster end to end.
+
 ## 2026-11-26 — Always-answer run on the locked test: 74.7%; the gate refused more right answers than wrong ones
 
 Owner's request: the same v3 pipeline with no refusals, to compare with

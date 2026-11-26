@@ -32,14 +32,17 @@ formula naming `revenue` when the number was `revenue_2022`; a bare
 couldn't express "margin 2021 vs margin 2022".
 """
 import json
+import os
 import re
 import time
+import urllib.error
+import urllib.request
 from dataclasses import dataclass, field
 
 from secrag import formulas, nim, prices
 
 WRITER_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
-WRITERS = {"super": WRITER_MODEL}
+WRITERS = {"super": WRITER_MODEL, "gpt-5.4-mini": "gpt-5.4-mini"}
 
 _NUMBER = {"value": {"type": "number"}, "unit": {"type": "string"},
            "page": {"type": "string"}, "quote": {"type": "string"}}
@@ -457,6 +460,26 @@ def finish(raw: dict, pages: dict[str, str], question: str = "") -> tuple[str, l
     return answer, problems, results
 
 
+def _openai_post(payload: dict, retries: int = 6) -> dict:
+    """POST to OpenAI chat completions, backoff on 429/5xx."""
+    body = json.dumps(payload).encode()
+    last = None
+    for attempt in range(retries):
+        req = urllib.request.Request("https://api.openai.com/v1/chat/completions", data=body, headers={
+            "Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}", "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=240) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            last = f"HTTP {e.code}: {e.read()[:300]!r}"
+            if e.code not in (429, 500, 502, 503, 504):
+                raise RuntimeError(f"OpenAI {last}") from e
+        except (urllib.error.URLError, TimeoutError) as e:
+            last = repr(e)
+        time.sleep(min(2 ** attempt, 30))
+    raise RuntimeError(f"OpenAI: gave up after {retries} tries ({last})")
+
+
 def _call(content: str, extra: str | None = None, model: str = WRITER_MODEL) -> tuple[dict, dict]:
     messages = [{"role": "user", "content": content}]
     if extra:
@@ -471,7 +494,13 @@ def _call(content: str, extra: str | None = None, model: str = WRITER_MODEL) -> 
         # reasoning off: the maths is done by Python, and hidden reasoning
         # tokens are billed as output
         payload["chat_template_kwargs"] = {"enable_thinking": False}
-    d = nim.post("/chat/completions", payload, timeout=240)
+        d = nim.post("/chat/completions", payload, timeout=240)
+    else:
+        # OpenAI comparison writer: same prompt, schema and temperature; reasoning
+        # off to match Nemotron's thinking-off setting
+        payload["max_completion_tokens"] = payload.pop("max_tokens")
+        payload["reasoning_effort"] = "none"
+        d = _openai_post(payload)
     ms = (time.perf_counter() - t) * 1000
     usage = d.get("usage") or {}
     tin, tout = usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0)

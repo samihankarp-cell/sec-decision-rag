@@ -21,7 +21,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from secrag import db, deciders, grader  # noqa: E402
 from secrag.agent import ask, build_graph  # noqa: E402
 from secrag.retrieve import Retriever  # noqa: E402
-from secrag.writer import WRITER_MODEL  # noqa: E402
+from secrag.writer import WRITERS  # noqa: E402
 
 RUNS_DIR = ROOT / "data" / "results" / "runs"
 LEDGER_PATH = ROOT / "data" / "results" / "spend_ledger.jsonl"
@@ -129,7 +129,11 @@ def main() -> None:
     ap.add_argument("--grade-only", default="", help="skip running agent; grade existing traces with ultra,kimi")
     ap.add_argument("--enough-threshold", type=float, default=None)
     ap.add_argument("--fact-threshold", type=float, default=None)
+    ap.add_argument("--writer", default="super", choices=list(WRITERS),
+                    help="writer model; a non-default writer saves to runs/<config>_<writer>/")
     args = ap.parse_args()
+    writer_model = WRITERS[args.writer]
+    run_name = args.config if args.writer == "super" else f"{args.config}_{args.writer}"
 
     cfg = deciders.get_config(args.config)
     if args.enough_threshold is not None or args.fact_threshold is not None:
@@ -146,12 +150,12 @@ def main() -> None:
     if args.limit > 0:
         rows = rows[:args.limit]
 
-    out_dir = RUNS_DIR / args.config / args.split
+    out_dir = RUNS_DIR / run_name / args.split
     out_dir.mkdir(parents=True, exist_ok=True)
 
     if not args.grade_only:
         todo = [r for r in rows if not (out_dir / f"{r['financebench_id']}.json").exists()]
-        print(f"[{args.config}/{args.split}] total={len(rows)} cached={len(rows) - len(todo)} todo={len(todo)} workers={workers}")
+        print(f"[{run_name}/{args.split}] total={len(rows)} cached={len(rows) - len(todo)} todo={len(todo)} workers={workers}")
         if todo:
             local = threading.local()
             write_lock = threading.Lock()
@@ -161,13 +165,13 @@ def main() -> None:
             def _get_graph():
                 if not hasattr(local, "graph"):
                     ret = Retriever(db.connect())
-                    local.graph = build_graph(ret, WRITER_MODEL, config=cfg)
+                    local.graph = build_graph(ret, writer_model, config=cfg)
                 return local.graph
 
             def _run_one(row: dict) -> dict:
                 g = _get_graph()
                 state = ask(g, row["question"])
-                rec = _record_from_state(state, row, args.config)
+                rec = _record_from_state(state, row, run_name)
                 path = out_dir / f"{rec['id']}.json"
                 with write_lock:
                     path.write_text(json.dumps(rec, indent=2, default=str), encoding="utf-8")
@@ -186,7 +190,7 @@ def main() -> None:
                           f"{rec['total_ms']/1000:.1f}s billed=${rec['billed_cost']:.4f}", flush=True)
             elapsed = time.perf_counter() - t0
             print(f"Finished {done} questions in {elapsed:.1f}s (new billed=${new_billed:.4f}, list=${new_list:.4f})")
-            _append_ledger(f"run_benchmark {args.config} {args.split} ({done} q)", new_billed, new_list)
+            _append_ledger(f"run_benchmark {run_name} {args.split} ({done} q)", new_billed, new_list)
 
     records = []
     for r in rows:
@@ -234,7 +238,7 @@ def main() -> None:
                         done += 1
                         g_list += g_obj["cost"]
                         print(f"  [{gk} {done}/{len(to_grade)}] {qid} -> {g_obj['verdict']}", flush=True)
-                _append_ledger(f"grade {args.config} {args.split} [{gk}] ({len(to_grade)} q)", 0.0, g_list)
+                _append_ledger(f"grade {run_name} {args.split} [{gk}] ({len(to_grade)} q)", 0.0, g_list)
 
     _summarize(records, grade_keys or list(grader.GRADER_MODELS))
 

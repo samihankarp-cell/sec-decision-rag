@@ -44,6 +44,9 @@ PRICES: dict[str, Price] = {
     "nvidia/nemotron-3-ultra-550b-a55b": Price(
         0.50, 2.20, "https://deepinfra.com/nvidia/Nemotron-3-Ultra-550B-A55B",
         "DeepInfra list price (NIM free tier)"),
+    "gpt-5.4-mini": Price(
+        0.75, 4.50, "https://developers.openai.com/api/docs/models/gpt-5.4-mini",
+        "OpenAI list price (checked 2026-11-26); run on OpenAI's free shared-traffic daily allowance"),
     "moonshotai/kimi-k3.1-pro": Price(
         2.00, 10.00, "https://deepinfra.com/moonshotai/Kimi-K3.1-Pro",
         "DeepInfra list price (NIM free tier)"),
