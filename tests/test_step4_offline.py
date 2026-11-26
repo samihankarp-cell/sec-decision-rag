@@ -307,7 +307,7 @@ def test_fact_that_only_feeds_a_calculation_need_not_be_in_answer():
     raw["calculations"] = []
     raw["answer"] = "Capex was big."
     _, problems, _ = writer.finish(raw, PAGES, Q)
-    assert any("not written in the answer" in p for p in problems)   # a real lookup still must appear
+    assert any("states none of the numbers" in p for p in problems)   # a number answer must show a number (v2 rule)
 
 
 def test_prompt_names_no_benchmark_company():

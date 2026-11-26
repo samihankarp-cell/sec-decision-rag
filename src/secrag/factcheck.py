@@ -17,6 +17,7 @@ candidates. This catches tables the chunker split or mangled.
 """
 import base64
 import json
+import os
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -79,9 +80,15 @@ def feedback_for_writer(fc: FactCheck) -> str:
 # --------------------------------------------------------------------------
 # Page-image fallback
 # --------------------------------------------------------------------------
+def parsed_dir() -> Path:
+    """Which parse the pipeline reads: data/parsed (pymupdf4llm, default) or,
+    for v3, SECRAG_PARSED_DIR=parsed_nemo (Nemotron 3.5 Parse, 2026-11-25)."""
+    return ROOT / "data" / os.environ.get("SECRAG_PARSED_DIR", "parsed")
+
+
 @lru_cache(maxsize=128)
 def _page_texts(doc_name: str) -> dict[int, str]:
-    path = ROOT / "data" / "parsed" / f"{doc_name}.jsonl"
+    path = parsed_dir() / f"{doc_name}.jsonl"
     return {r["page"]: r["text"] for r in map(json.loads, path.open(encoding="utf-8"))}
 
 

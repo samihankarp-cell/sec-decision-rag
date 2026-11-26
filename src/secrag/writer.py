@@ -76,7 +76,9 @@ PROMPT = """You answer a question about SEC filings using ONLY the passages belo
 Each passage starts with a label like [P6] and a header (company | filing | fiscal year | page).
 
 Numbers. Every number you use comes from a passage and is recorded with:
-  "value" the number as printed (for "(1,749)" write 1749), "unit" including the scale the
+  "value" the number as printed, where brackets mean negative: for "(1,749)" write -1749
+  (exception: a cash-flow line for money paid out, e.g. purchases of property or dividends
+  paid, is an amount spent, so write it positive: 1749), "unit" including the scale the
   table or page states (e.g. "USD millions", "USD thousands", "%", "shares"), "page" the
   passage label (e.g. "P6"), and "quote" copied character for character from that passage,
   containing the number as printed (include its row label, e.g. "Total widgets sold 4,250").
@@ -97,13 +99,22 @@ Numbers. Every number you use comes from a passage and is recorded with:
      "USD millions", "x". For a library tool set "formula" and "unit" to null.
    - Comparisons need one calculation per side, e.g. c1 = gross margin FY2021,
      c2 = gross margin FY2022.
-   - In the answer, write the placeholder {{c1}}, {{c2}}, ... where each computed value goes.
-     Python fills in the value and its unit. These are the only placeholders allowed.
+   - To use an earlier result as an input (e.g. an average from c1 feeding a turnover in
+     c2), set that input's "page" to the earlier id ("c1"), "quote" to "" and "value" to 0.
+     Python puts in c1's exact result. Only calculation inputs may do this, and only with
+     the id of an earlier calculation.
+   - In the answer, write the placeholder {{c1}}, {{c2}}, ... where each computed value goes,
+     with no unit after it: Python fills in the value and its unit. These are the only
+     placeholders allowed.
 3. The answer. Start with the direct answer, then the numbers behind it with their periods.
    - Yes/no questions start with "Yes" or "No", e.g.
      "Yes. Widget margin rose from 11.2% in FY2020 to 12.5% in FY2021."
    - If the question asks whether a metric is useful for this company and it isn't, start
      with "No" and say why.
+   - If the passages show that the thing asked about did not happen or does not exist (no
+     acquisitions, no such securities, nothing reported for a period), that is an answer:
+     set "can_answer" to true, start with "No" or "None", and say what in the passages shows
+     it. If only some of the periods asked about have it, answer for each period.
    - Amounts: state the unit and scale, e.g. "$4,250 million".
 4. "claims": the short facts your answer relies on, each with the labels that back it.
 5. If the passages don't contain what's needed, set "can_answer" to false and say what is
@@ -146,12 +157,25 @@ def _norm(s: str) -> str:
 
 QUOTE_WINDOW = 300   # normalized characters a quote's pieces may spread over
 
+_ESCAPE = re.compile(r"\\+u([0-9a-fA-F]{4})")
+_GAP = re.compile(r"\.{3,}|…")
+
+
+def _clean_quote(quote: str) -> str:
+    """Undo two harmless habits of the writer (dev v2 run, 2026-11-25):
+    JSON escapes copied as text ("\\u003c/sup\\u003e" for "</sup>"), and
+    "..." to mark skipped table cells. A gap only splits the quote into
+    pieces; the pieces must still be on the page, in order, close together."""
+    quote = _ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), quote)
+    return _GAP.sub(" ", quote)
+
 
 def quote_on_page(quote: str, page: str) -> bool:
     """True if the quote is on the page: either as one run of text, or as its
     pieces in the same order within a short window. The second form allows a
     row label several table cells before its number (wide tables print the
     current year's columns between them)."""
+    quote = _clean_quote(quote)
     q, p = _norm(quote), _norm(page)
     if not q:
         return False
@@ -217,18 +241,36 @@ def _appears(value: float, unit: str, text: str, rounded: bool = False) -> bool:
     return any(f in t for f in forms)
 
 
+_REF = re.compile(r"^c\d+$")
+
+
+def is_ref(inp: dict) -> bool:
+    """A calculation input that takes an earlier calculation's result
+    ("page": "c1") instead of a number from a passage (v2, 2026-11-25)."""
+    return bool(_REF.match(str(inp.get("page", "")).strip()))
+
+
 def all_numbers(raw: dict) -> list[dict]:
-    """Every number the writer used: facts plus every tool input, with a name."""
+    """Every number the writer took from a passage: facts plus every tool input
+    that isn't a reference to an earlier calculation, with a name."""
     out = [dict(f, name=f"fact_{i}") for i, f in enumerate(raw.get("facts", []), 1)]
     for c in raw.get("calculations", []):
         for inp in c.get("inputs", []):
-            out.append(dict(inp, name=f"{c.get('id', '?')}.{inp.get('param', '?')}"))
+            if not is_ref(inp):
+                out.append(dict(inp, name=f"{c.get('id', '?')}.{inp.get('param', '?')}"))
     return out
 
 
 def check(raw: dict, pages: dict[str, str]) -> list[str]:
     """pages: label -> passage text. Returns a list of problems."""
     problems = []
+    earlier: list[str] = []
+    for c in raw.get("calculations", []):
+        for inp in c.get("inputs", []):
+            if is_ref(inp) and inp["page"].strip() not in earlier:
+                problems.append(f"{c.get('id', '?')}.{inp.get('param', '?')}: {inp['page'].strip()!r} is not "
+                                f"an earlier calculation; refer only to the id of an earlier one")
+        earlier.append(c.get("id"))
     for n in all_numbers(raw):
         name, label, quote = n["name"], n.get("page", ""), n.get("quote", "")
         if label not in pages:
@@ -249,25 +291,64 @@ def check(raw: dict, pages: dict[str, str]) -> list[str]:
     return problems
 
 
-def format_result(value: float, unit: str) -> str:
+def format_result(value: float, unit: str, decimals: int | None = None) -> str:
+    """decimals: what the question asked for ("round to one decimal place");
+    None keeps the defaults."""
     unit = (unit or "").strip()
+    d = 2 if decimals is None else decimals
     if unit == "%":
-        return f"{value:,.2f}%"
+        return f"{value:,.{d}f}%"
     if unit == "days":
-        return f"{value:,.1f} days"
+        return f"{value:,.{1 if decimals is None else d}f} days"
     if unit in ("x", ""):
-        return f"{value:,.2f}"
+        return f"{value:,.{d}f}"
     if unit == "same":
-        return f"{value:,.2f}".rstrip("0").rstrip(".")
-    return f"{value:,.2f} {unit}"
+        text = f"{value:,.{d}f}"
+        return text.rstrip("0").rstrip(".") if decimals is None else text
+    return f"{value:,.{d}f} {unit}"
 
 
-def _unit_for(result: formulas.ToolResult, calc: dict) -> str:
-    """A library tool's unit is fixed; "same" means the inputs' unit."""
+def _unit_tail(unit: str) -> str:
+    """The unit text format_result puts after the number."""
+    unit = (unit or "").strip()
+    return "" if unit in ("x", "", "same") else unit
+
+
+_WORD_DECIMALS = {"zero": 0, "no": 0, "one": 1, "two": 2, "three": 3, "four": 4}
+_ROUND_RE = re.compile(r"round(?:ed|ing)?\s+(?:it\s+|the\s+answer\s+)?to\s+(?:the\s+nearest\s+)?"
+                       r"(\d|zero|no|one|two|three|four)\s+decimal", re.I)
+_WHOLE_RE = re.compile(r"(nearest|to\s+a)\s+(whole\s+number|integer)", re.I)
+
+
+def question_decimals(question: str) -> int | None:
+    """Decimal places the question asks for, or None if it doesn't say."""
+    m = _ROUND_RE.search(question or "")
+    if m:
+        w = m.group(1).lower()
+        return int(w) if w.isdigit() else _WORD_DECIMALS[w]
+    return 0 if _WHOLE_RE.search(question or "") else None
+
+
+def _fill(answer: str, cid: str, text: str, unit: str) -> str:
+    """Put a result into its placeholder, swallowing a unit the writer also
+    typed after it ("{c1}%" would otherwise print "5.11%%")."""
+    tail = _unit_tail(unit)
+    pat = re.escape("{" + cid + "}")
+    if tail:
+        alts = [re.escape(tail)] + (["percent\\b"] if tail == "%" else [])
+        pat += r"(?:\s*(?:" + "|".join(alts) + "))?"
+    return re.sub(pat, lambda _: text, answer)
+
+
+def _unit_for(result: formulas.ToolResult, calc: dict, ref_units: dict | None = None) -> str:
+    """A library tool's unit is fixed; "same" means the inputs' unit (an input
+    that refers to an earlier calculation has that calculation's unit)."""
     if result.tool == "calculator":
         return result.unit
     if result.unit == "same":
-        units = {i.get("unit", "") for i in calc.get("inputs", [])}
+        ref_units = ref_units or {}
+        units = {ref_units.get(i["page"].strip(), "") if is_ref(i) else i.get("unit", "")
+                 for i in calc.get("inputs", [])}
         return units.pop() if len(units) == 1 else "same"
     return result.unit
 
@@ -277,33 +358,47 @@ def finish(raw: dict, pages: dict[str, str], question: str = "") -> tuple[str, l
     if not raw:
         return "", ["the reply was not valid JSON in the required format"], []
     problems = check(raw, pages)
-    results, filled = [], {}
+    results, filled, by_id, units = [], {}, {}, {}
+    decimals = question_decimals(question)
     if not problems:
         for c in raw.get("calculations", []):
-            inputs = {i["param"]: float(i["value"]) for i in c.get("inputs", [])}
+            missing = [i["page"].strip() for i in c.get("inputs", []) if is_ref(i) and i["page"].strip() not in by_id]
+            if missing:
+                problems.append(f"calculation {c.get('id')}: needs the result of {missing}, which did not run")
+                continue
+            inputs = {i["param"]: by_id[i["page"].strip()] if is_ref(i) else float(i["value"])
+                      for i in c.get("inputs", [])}
             try:
                 r = formulas.run_tool(c["tool"], inputs, c.get("formula"), c.get("unit"))
             except formulas.ToolError as e:
                 problems.append(f"calculation {c.get('id')}: {e}")
                 continue
             results.append(r)
-            filled[c["id"]] = format_result(r.value, _unit_for(r, c))
-    answer = raw.get("answer", "")
-    for cid, text in filled.items():
-        answer = answer.replace("{" + cid + "}", text)
+            unit = _unit_for(r, c, units)
+            by_id[c["id"]], units[c["id"]] = r.value, unit
+            filled[c["id"]] = (format_result(r.value, unit, decimals), unit)
+    written = raw.get("answer", "")
+    answer = written
+    for cid, (text, unit) in filled.items():
+        answer = _fill(answer, cid, text, unit)
     if not raw.get("can_answer"):
         return answer, problems, results
     left = PLACEHOLDER.findall(answer)
     if left:
         problems.append(f"unfilled placeholder(s) {left}: write looked-up numbers directly, and use "
                         f"{{c1}}, {{c2}}... only for ids in \"calculations\"")
-    used = {(float(i.get("value", 0)), i.get("page")) for c in raw.get("calculations", [])
-            for i in c.get("inputs", [])}
-    for i, f in enumerate(raw.get("facts", []), 1):
-        if (float(f.get("value", 0)), f.get("page")) in used:
-            continue  # only feeds a calculation; its result is what the answer states
-        if not _appears(float(f.get("value", 0)), f.get("unit", ""), answer, rounded=True):
-            problems.append(f"fact_{i}: the number {f.get('value')} is listed in facts but not written in the answer")
+    # Number rule (v2, user's call 2026-11-25): an answer built on numbers must
+    # state at least one of them; a plain text answer needs none. Extra facts
+    # listed as comparison evidence no longer sink a correct answer.
+    numbers = [n for n in all_numbers(raw)]
+    if numbers or raw.get("calculations"):
+        shows_result = any("{" + cid + "}" in written for cid in filled)
+        shows_number = any(_appears(float(n.get("value", 0)), n.get("unit", ""), answer, rounded=True)
+                           for n in numbers)
+        if not (shows_result or shows_number):
+            vals = ", ".join(f"{float(n.get('value', 0)):g}" for n in numbers[:5])
+            problems.append(f"the answer states none of the numbers it relies on ({vals}): write the "
+                            f"looked-up number, or the {{c1}} result, in the answer")
     if YES_NO_START.match(question) and not re.match(r"^\W*(yes|no)\b", answer, re.I):
         problems.append("this is a yes/no question: start the answer with Yes or No, then the numbers behind it")
     return answer, problems, results
@@ -392,9 +487,10 @@ def abstain_message(w: "Written", fact_probs: dict | None = None, threshold: flo
     results = iter(w.tool_results if len(w.tool_results) == len(calcs) else [None] * len(calcs))
     for c in calcs:
         r = next(results, None)
-        idx = list(range(k + 1, k + 1 + len(c.get("inputs", []))))
+        page_inputs = [n for n in c.get("inputs", []) if not is_ref(n)]   # same order as all_numbers
+        idx = list(range(k + 1, k + 1 + len(page_inputs)))
         k += len(idx)
-        ok_inputs = [(i, n) for i, n in zip(idx, c.get("inputs", [])) if i not in doubted]
+        ok_inputs = [(i, n) for i, n in zip(idx, page_inputs) if i not in doubted]
         parts += [f"{n.get('param', '?').replace('_', ' ')} {_fmt_number(n)}" for _, n in ok_inputs]
         if r is not None and len(ok_inputs) == len(idx):
             unit = _unit_for(r, c)

@@ -3,6 +3,67 @@
 Things that broke or surprised us, what we did, and what they teach. Each
 one is a ready-made interview story. Newest first.
 
+## 2026-11-26 — v2 writer, Nemotron Parse (v3): dev 43% → 65%; the parser alone is +3 and within noise
+
+All on the 51 dev questions, D4, graded by Nemotron 3 Ultra. Nothing tuned to
+test questions; every fix is general and has offline tests (84 passing).
+
+**1. Error analysis of the v1 dev failures (29).** Traced each one to its cause:
+13 calculation chaining (the writer could not feed c1's result into c2, e.g.
+average inventory → turnover), 5 "none / not applicable" answers treated as
+failures, 4 wrong or incomplete facts, 2 right numbers with a wrong
+conclusion, 5 one-offs. My guess beforehand blamed the gate; it was 1-4 of 29.
+
+**2. Writer v2 (owner approved fixes 1-5; "missing line item = 0" rejected).**
+- Chaining: an input may cite an earlier calculation ("page": "c1"); Python
+  inserts the exact result. Only earlier ids; facts can't do it.
+- Number rule (owner's wording): an answer built on numbers must state at
+  least one of them; a text answer needs none. Was: every listed fact.
+- Brackets are negative ("(1,749)" → -1749), except cash paid out.
+- No doubled units ("5.11%%"); the question's "round to N decimals" is obeyed.
+- "None / did not happen" is an answer, not a refusal.
+- Result: 25/51 (49.0%), answered 35, selective 71.4% (v1: 22, 28, 78.6%).
+
+**3. Quote check accepts "..." gaps and copied JSON escapes** (J&J lost a
+right answer to `... $10.15 ... $9.80` and `</sup>`). Pieces must
+still be on the page, in order, within 300 characters.
+
+**4. Parser swap: pymupdf4llm → NVIDIA Nemotron 3.5 Parse** (page image →
+text, `src/secrag/nemoparse.py`, `scripts/parse_nemotron.py`, output in
+data/parsed_nemo, DB `secrag_v3`; old parse and DB untouched).
+- Why: the old parser printed every table cell on its own line on the main
+  statements (Boeing, AES, Adobe, 3M...), so labels sat lines away from numbers.
+- Pilot (20 dev gold pages): same 1,322 numbers, 0 misread table numbers.
+  One chart was mislabelled (J&J U.S. sales given as Europe), so charts are dropped.
+- Full run: 12,013 pages, 2 h 39 min, 12.3M output tokens, free tier (no list price published).
+- Silent failures with finish_reason "stop": a skipped block (Amcor 2020 balance
+  sheet lost its whole equity section) and one gibberish page. Fix: a page must
+  keep ≥98% of the PDF text layer's numbers and ≥50% of its length, else it keeps
+  the old text. The model is deterministic: all 739 failing pages failed their retry.
+- Final: 11,274 pages (93.8%) new; numbers on a labelled line 70% → 94%;
+  numbers kept on new pages 99.92%.
+- Search on the new index ties the old (top-5 92% vs 94%: one question at rank 5 → 6).
+
+**5. Dev results and the ablation that separates the parser**
+
+| Run | Change | Correct | Answered | Selective |
+|---|---|---|---|---|
+| v1 | – | 22 (43.1%) | 28 | 78.6% |
+| v2 | writer fixes | 25 (49.0%) | 35 | 71.4% |
+| ablation | + quote fix, old parser | 30 (58.8%) | 41 | 73.2% |
+| v3 | + quote fix, new parser | 33 (64.7%) | 42 | 78.6% |
+
+- Parser alone (ablation → v3): +6 / -3 questions, net +3, selective 73% → 79%.
+- But v2 → ablation flipped 9 questions with almost nothing relevant changed
+  (only J&J is clearly the quote fix), so run-to-run variance on 51 questions is
+  about the size of the parser's effect. The parser's +3 is suggestive, not proven.
+- Remaining v3 wrong answers include 3M quick ratio "Yes, healthy" at 0.85 (the
+  fact check caught it in one earlier run, not this one) and Corning 10.6% vs 10.3%.
+- Billed this round: ~$0.40 for four dev runs; parsing, embedding and grading on free tiers.
+- **Lesson:** change one thing at a time, and run an ablation before crediting a
+  change. Here the bundle helped (+11 questions), but a single 51-question run
+  can't tell a 3-question effect from luck.
+
 ## 2026-11-25 — Step 5: D4 dev baseline (43.1% acc, 78.6% selective) and grader picked (Nemotron 3 Ultra, κ = 0.865)
 
 Built the resumable benchmark runner (`scripts/run_benchmark.py`), the LLM-as-judge grader (`src/secrag/grader.py`), and the 30-answer hand-labeling page (`scripts/label_server.py`, `scripts/label_page.html`), with 6 new offline tests (44/44 passing).

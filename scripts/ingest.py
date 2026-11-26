@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from secrag.chunking import chunk_page  # noqa: E402
 from secrag.db import DIMS, EMBED_COLUMNS, VECTOR_INDEXES, connect, init_schema  # noqa: E402
 from secrag.embed import GeminiEmbedder, NimEmbedder  # noqa: E402
+from secrag.factcheck import parsed_dir  # noqa: E402
 from secrag.nim import ContentRejected  # noqa: E402
 
 DATA = ROOT / "data"
@@ -42,7 +43,8 @@ def cmd_load() -> None:
     init_schema(conn)
     info = load_doc_info()
     done = {r[0] for r in conn.execute("SELECT DISTINCT doc_name FROM chunks")}
-    files = sorted((DATA / "parsed").glob("*.jsonl"))
+    files = sorted(parsed_dir().glob("*.jsonl"))   # SECRAG_PARSED_DIR picks the parse (v3: parsed_nemo)
+    print(f"reading {parsed_dir()} into {conn.info.dbname}", flush=True)
     total = 0
     for f in files:
         if f.stem in done:
