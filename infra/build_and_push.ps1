@@ -33,7 +33,12 @@ $tmpCfg = Join-Path $env:TEMP ("secrag-docker-" + [guid]::NewGuid().ToString())
 $tokenFile = Join-Path $env:TEMP ("secrag-token-" + [guid]::NewGuid().ToString())
 try {
   $srcCfg = if ($oldCfg) { $oldCfg } else { Join-Path $env:USERPROFILE ".docker" }
-  Copy-Item $srcCfg $tmpCfg -Recurse
+  New-Item -ItemType Directory -Path $tmpCfg | Out-Null
+  Copy-Item (Join-Path $srcCfg "config.json") $tmpCfg
+  if (Test-Path (Join-Path $srcCfg "contexts")) {   # keeps the Docker Desktop connection
+    $null = robocopy (Join-Path $srcCfg "contexts") (Join-Path $tmpCfg "contexts") /E /NFL /NDL /NJH /NJS /NP
+    if ($LASTEXITCODE -ge 8) { throw "could not copy docker contexts" }
+  }
   $cfgFile = Join-Path $tmpCfg "config.json"
   $cfg = Get-Content $cfgFile -Raw | ConvertFrom-Json
   $cfg.PSObject.Properties.Remove("credsStore")
