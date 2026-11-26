@@ -42,15 +42,17 @@ export default function AnswerView({ run }: { run: Run }) {
         <span className="tabular font-mono">{usd(run.billed)} billed</span>
       </div>
 
-      <details className="group mt-4 text-[13px]">
-        <summary className="inline-flex cursor-pointer list-none items-center gap-2 text-mist underline decoration-smoke underline-offset-4 hover:decoration-mist">
-          Compare with the benchmark&apos;s reference answer
-        </summary>
-        <div className="mt-3 max-w-[68ch] leading-relaxed text-fog">
-          <p><span className="text-mist">Reference: </span>{run.reference}</p>
-          {run.verdictReason && <p className="mt-2"><span className="text-mist">Grader: </span>{run.verdictReason}</p>}
-        </div>
-      </details>
+      {run.reference && (
+        <details className="group mt-4 text-[13px]">
+          <summary className="inline-flex cursor-pointer list-none items-center gap-2 text-mist underline decoration-smoke underline-offset-4 hover:decoration-mist">
+            Compare with the benchmark&apos;s reference answer
+          </summary>
+          <div className="mt-3 max-w-[68ch] leading-relaxed text-fog">
+            <p><span className="text-mist">Reference: </span>{run.reference}</p>
+            {run.verdictReason && <p className="mt-2"><span className="text-mist">Grader: </span>{run.verdictReason}</p>}
+          </div>
+        </details>
+      )}
     </div>
   );
 }

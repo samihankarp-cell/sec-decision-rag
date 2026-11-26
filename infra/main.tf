@@ -15,10 +15,10 @@ variable "profile" {
   default = "redstone"
 }
 
-# The Vercel URL is added here later.
+# The site's origins: local dev and the Vercel production address.
 variable "allowed_origins" {
   type    = list(string)
-  default = ["http://localhost:3000"]
+  default = ["http://localhost:3000", "https://sec-decision-rag.vercel.app"]
 }
 
 # Full image URI incl. tag, written by infra/build_and_push.ps1 into image.auto.tfvars.
