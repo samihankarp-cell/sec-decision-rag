@@ -3,6 +3,34 @@
 Things that broke or surprised us, what we did, and what they teach. Each
 one is a ready-made interview story. Newest first.
 
+## 2026-11-26 — Always-answer run on the locked test: 74.7%; the gate refused more right answers than wrong ones
+
+Owner's request: the same v3 pipeline with no refusals, to compare with
+FinanceBench's always-answer baselines. Config D1 (Nemotron reranker, top-5
+pages, no gate, no fact check; a writer that fails its checks still returns its
+text). Locked test split, same 99 questions, v3 index; $0 billed (NIM free tier),
+$0.34 at list price.
+
+| | Gated (D4) | Always answer (D1) |
+|---|---|---|
+| Correct | 55 (55.6%) | 74 (74.7%) |
+| Wrong | 13 | 25 |
+| Abstained | 31 | 0 |
+| Selective accuracy | 80.9% | 74.7% |
+
+- Of D4's 31 refusals, **18 were answered correctly by D1** and 13 wrongly. Plus
+  3 wrong → right and 2 right → wrong (D1 reads only the top 5 pages).
+- The gate trades +19 correct for −12 wrong. At cut-off 0.7 it is too cautious if
+  the goal is overall accuracy; it fits only when a wrong answer costs ~1.5× more
+  than a refusal (19 right lost per 12 wrong avoided).
+- Context: FinanceBench paper (always answer), GPT-4-Turbo shared vector store
+  ~19%, per-filing store ~50%, long context ~79% (Claude 2 ~76%), oracle ~85%.
+  Not directly comparable (150 vs 99 questions, human vs LLM judge).
+- **Lesson:** a selective system's own numbers (81% when it answers) hide what
+  its refusals cost; only an always-answer run of the same pipeline shows it.
+- Next, if pursued: pick the gate cut-off on dev for a stated cost ratio, then
+  one disclosed test run. Not done.
+
 ## 2026-11-26 — Locked test with v3: 55.6% (was 53.5%), 80.9% when it answers; dev's +22 points did not transfer
 
 One disclosed re-run of the 99 locked test questions (sha256 matched
