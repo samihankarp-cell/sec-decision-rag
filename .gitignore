@@ -10,3 +10,13 @@ __pycache__/
 
 # data (large, re-downloadable)
 data/
+
+# infra (Terraform local state, plans, build artifacts)
+infra/.terraform/
+*.tfstate
+*.tfstate.*
+tfplan
+infra/tfplan
+infra/build/
+infra/*.zip
+infra/image.auto.tfvars

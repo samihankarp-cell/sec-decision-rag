@@ -1,0 +1,9 @@
+# Runtime dependencies of the agent only (pinned to uv.lock). No dev/test deps, no pymupdf4llm
+# (the old parser, only used offline). boto3 comes with the Lambda base image.
+google-genai==3.6.1
+langgraph==1.2.24
+numpy==2.5.5
+pgvector==0.5.1
+psycopg[binary]==3.3.9
+pymupdf==2.1
+python-dotenv==1.2.4

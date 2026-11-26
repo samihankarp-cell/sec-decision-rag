@@ -1,0 +1,8 @@
+*
+!src
+!config
+!infra/requirements-lambda.txt
+!data/parsed_nemo/*.jsonl
+!data/pdfs/*.pdf
+**/__pycache__
+**/*.pyc
